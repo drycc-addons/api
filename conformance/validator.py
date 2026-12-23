@@ -197,7 +197,12 @@ def _validate_map_key_validations(schema, label):
         raise ConformanceError(
             f"{label}: map-key rule must be self.all(key, key.size() <= MAX)"
         )
-    maximum = int(match.group(1))
+    try:
+        maximum = int(match.group(1))
+    except ValueError as error:
+        raise ConformanceError(
+            f"{label}: map-key bound is outside the Kubernetes int64 range"
+        ) from error
     if not 1 <= maximum <= MAX_INT64:
         raise ConformanceError(f"{label}: map-key bound is outside the Kubernetes int64 range")
     message = validation.get("message")

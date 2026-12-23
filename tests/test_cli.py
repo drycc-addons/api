@@ -105,6 +105,26 @@ class ConformanceCommandTest(unittest.TestCase):
                 self.assertNotIn("Traceback", first.stderr)
                 self.assertEqual((first.stdout, first.stderr), (second.stdout, second.stderr))
 
+    def test_oversized_cel_map_key_bound_returns_deterministic_error(self):
+        document = xrd()
+        parameters = document["spec"]["versions"][0]["schema"][
+            "openAPIV3Schema"
+        ]["properties"]["spec"]["properties"]["parameters"]
+        parameters["properties"] = {"env": open_map()}
+        rule = parameters["properties"]["env"]["x-kubernetes-validations"][0]
+        rule["rule"] = f"self.all(key, key.size() <= {'9' * 5000})"
+
+        command = [sys.executable, "-m", "conformance", "manifests", "--manifest", "-"]
+        manifest = yaml.safe_dump(document)
+        first = subprocess.run(command, input=manifest, capture_output=True, text=True)
+        second = subprocess.run(command, input=manifest, capture_output=True, text=True)
+        self.assertEqual(first.returncode, 1)
+        self.assertEqual(first.stdout, "")
+        self.assertTrue(first.stderr.startswith("conformance: error:"))
+        self.assertIn("map-key bound is outside the Kubernetes int64 range", first.stderr)
+        self.assertNotIn("Traceback", first.stderr)
+        self.assertEqual((first.stdout, first.stderr), (second.stdout, second.stderr))
+
     def test_non_scalar_yaml_keys_return_an_error_without_a_traceback(self):
         command = [sys.executable, "-m", "conformance", "manifests", "--manifest", "-"]
         result = subprocess.run(

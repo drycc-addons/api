@@ -68,7 +68,8 @@ class PublicationTest(unittest.TestCase):
         fake_make = fake_bin / "make"
         if not fake_make.exists():
             fake_make.write_text(
-                "#!/bin/sh\nset -eu\ntest \"$1\" = build\n"
+                "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >>\"$FAKE_MAKE_LOG\"\n"
+                "test \"$1\" = build\n"
                 "exec helm package charts/api --version \"${2#CHART_VERSION=}\" "
                 "--destination _dist\n",
                 encoding="utf-8",
@@ -79,6 +80,7 @@ class PublicationTest(unittest.TestCase):
             "PATH": f"{fake_bin}:{os.environ['PATH']}",
             "HOME": str(root),
             "FAKE_HELM_LOG": str(root / "helm.log"),
+            "FAKE_MAKE_LOG": str(root / "make.log"),
             "FAKE_REGISTRY_STATE": str(root / "registry-state"),
             "DRYCC_REGISTRY": "registry.invalid",
             "CI_REPO_OWNER": "drycc",
@@ -112,6 +114,14 @@ class PublicationTest(unittest.TestCase):
                 log = (root / "helm.log").read_text(encoding="utf-8").splitlines()
                 pushes = [line for line in log if line.startswith("push ")]
                 self.assertEqual(len(pushes), 1)
+                self.assertEqual(
+                    len([line for line in log if line.startswith("package ")]),
+                    1,
+                )
+                self.assertEqual(
+                    len([line for line in log if line.startswith("registry login ")]),
+                    1,
+                )
                 self.assertIn(f"_dist/api-{version}.tgz", pushes[0])
                 self.assertIn(
                     f"oci://registry.invalid/drycc/{channel}",
@@ -124,18 +134,24 @@ class PublicationTest(unittest.TestCase):
                 )
 
     def test_publication_fails_closed_when_tag_existence_cannot_be_checked(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            result = self.run_publication(
-                root,
-                "",
-                {"FAKE_HELM_LOOKUP_ERROR": "registry temporarily unavailable"},
-            )
-            self.assertEqual(result.returncode, 1)
-            self.assertIn("could not verify", result.stderr)
-            log = (root / "helm.log").read_text(encoding="utf-8")
-            self.assertNotIn("push ", log)
-            self.assertNotIn("registry login", log)
+        for error in (
+            "registry temporarily unavailable",
+            "registry endpoint not found",
+        ):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                result = self.run_publication(
+                    root,
+                    "",
+                    {"FAKE_HELM_LOOKUP_ERROR": error},
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("could not verify", result.stderr)
+                self.assertFalse((root / "make.log").exists())
+                log = (root / "helm.log").read_text(encoding="utf-8")
+                self.assertNotIn("package ", log)
+                self.assertNotIn("push ", log)
+                self.assertNotIn("registry login", log)
 
 
 if __name__ == "__main__":

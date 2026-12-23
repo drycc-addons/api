@@ -28,7 +28,7 @@ if helm show chart "$reference" >/dev/null 2>"$lookup_log"; then
   echo "chart already exists; refusing to overwrite $reference" >&2
   exit 1
 fi
-if ! grep -Eiq 'manifest unknown|name unknown|not found|no such manifest' "$lookup_log"; then
+if ! grep -Eiq '(^|[^[:alnum:]])(manifest unknown|name unknown|no such manifest)([^[:alnum:]]|$)' "$lookup_log"; then
   echo "could not verify that chart tag is absent: $reference" >&2
   cat "$lookup_log" >&2
   exit 1
