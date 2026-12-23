@@ -1,0 +1,72 @@
+# Representative provider-generated parameters schema; never packaged by the API chart.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: structuraltests.conformance.drycc.cc
+spec:
+  group: conformance.drycc.cc
+  scope: Namespaced
+  names:
+    plural: structuraltests
+    singular: structuraltest
+    kind: StructuralTest
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [parameters]
+              properties:
+                parameters:
+                  type: object
+                  maxProperties: 5
+                  required: [env, config, replicas, names, settings]
+                  properties:
+                    env:
+                      type: object
+                      maxProperties: 16
+                      additionalProperties:
+                        type: string
+                        maxLength: 128
+                      x-kubernetes-validations:
+                        - rule: self.all(key, key.size() <= 63)
+                          message: map keys must be at most 63 characters
+                    config:
+                      type: object
+                      maxProperties: 16
+                      additionalProperties:
+                        type: string
+                        maxLength: 128
+                      x-kubernetes-validations:
+                        - rule: self.all(key, key.size() <= 32)
+                          message: map keys must be at most 32 characters
+                    replicas:
+                      type: integer
+                      minimum: 1
+                      maximum: 5
+                    names:
+                      type: array
+                      minItems: 1
+                      maxItems: 4
+                      items:
+                        type: string
+                        minLength: 1
+                        maxLength: 32
+                    settings:
+                      type: object
+                      maxProperties: 2
+                      required: [enabled]
+                      properties:
+                        enabled:
+                          type: boolean
+                        mode:
+                          type: string
+                          minLength: 1
+                          maxLength: 8
+                          enum: [fast, safe]

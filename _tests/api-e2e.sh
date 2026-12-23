@@ -52,6 +52,54 @@ kubectl --context "$context" wait --for=condition=Established \
 helm --kube-context "$context" upgrade --install drycc-addons-api charts/api \
   --namespace drycc-addons --create-namespace --wait
 
+# A representative generated schema must be structural, retain open env/config
+# maps, and enforce map-key bounds through Kubernetes CEL admission.
+kubectl --context "$context" apply -f _tests/fixtures/structural-crd.yaml
+kubectl --context "$context" wait --for=condition=Established \
+  --timeout=60s crd/structuraltests.conformance.drycc.cc
+cat <<'YAML' | kubectl --context "$context" apply -f -
+apiVersion: conformance.drycc.cc/v1
+kind: StructuralTest
+metadata:
+  name: valid
+  namespace: default
+spec:
+  parameters:
+    env:
+      KEY: value
+    config:
+      key: value
+    replicas: 2
+    names: [one]
+    settings:
+      enabled: true
+      mode: fast
+YAML
+long_key="$(printf 'a%.0s' {1..64})"
+if kubectl --context "$context" apply -f - >"$tmpdir/long-map-key.log" 2>&1 <<YAML
+apiVersion: conformance.drycc.cc/v1
+kind: StructuralTest
+metadata:
+  name: long-map-key
+  namespace: default
+spec:
+  parameters:
+    env:
+      ${long_key}: value
+    config:
+      key: value
+    replicas: 2
+    names: [one]
+    settings:
+      enabled: true
+      mode: fast
+YAML
+then
+  echo "admission accepted an open-map key longer than its CEL bound" >&2
+  exit 1
+fi
+grep -q 'map keys must be at most 63 characters' "$tmpdir/long-map-key.log"
+
 cat <<'YAML' | kubectl --context "$context" apply -f -
 apiVersion: addons.drycc.cc/v1
 kind: AddonClass
@@ -169,4 +217,48 @@ then
 fi
 grep -qi 'duplicate' "$tmpdir/duplicate-plan.log"
 
-echo "API kind E2E passed: install, reinstall, create/read/update/delete, and admission"
+reject_addon_class() {
+  local log_name=$1
+  local expected=$2
+  local class_name=$3
+  local target_kind=$4
+  local plural=$5
+  local target_api_version=$6
+  if kubectl --context "$context" apply -f - >"$tmpdir/$log_name.log" 2>&1 <<YAML
+apiVersion: addons.drycc.cc/v1
+kind: AddonClass
+metadata:
+  name: $class_name
+spec:
+  description: Admission regression
+  targetResource:
+    apiVersion: $target_api_version
+    kind: $target_kind
+    plural: $plural
+  plans:
+    - name: small
+      description: Small instance
+      defaults: {}
+      overrides: {}
+      allowCreate: []
+      allowUpdate: []
+YAML
+  then
+    echo "admission accepted invalid AddonClass case $log_name" >&2
+    exit 1
+  fi
+  grep -q "$expected" "$tmpdir/$log_name.log"
+}
+
+# The target API version is a fixed part of the API contract.
+reject_addon_class wrong-target-api 'apiVersion' wrongapi WrongAPI wrongapis example.io/v1
+
+# Every DNS label is 1-63 characters and the complete plural is at most 253.
+label_63="$(printf 'a%.0s' {1..63})"
+reject_addon_class long-plural-label 'plural' longlabel LongLabel \
+  "$(printf 'a%.0s' {1..64})" addons.drycc.cc/v1
+label_62="$(printf 'b%.0s' {1..62})"
+reject_addon_class long-plural-total 'plural' totallength TotalLength \
+  "$label_63.$label_63.$label_63.$label_62" addons.drycc.cc/v1
+
+echo "API kind E2E passed: install, structural schemas, lifecycle, and admission"

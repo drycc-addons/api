@@ -41,9 +41,10 @@ providerConfigRef: drycc-addons
 - The class directory and rendered `AddonClass.metadata.name` equal
   `kind.lower()`. Kinds start with an uppercase letter and contain only ASCII
   letters and digits.
-- `plural` is an explicit DNS subdomain. Consumers must never infer it from the
-  kind. Render `apiVersion`, `kind`, and `plural` under
-  `spec.targetResource`.
+- `plural` is an explicit DNS subdomain. Each dot-separated label is 1-63
+  characters and the complete value is at most 253 characters. Consumers must
+  never infer it from the kind. Render exactly `addons.drycc.cc/v1`, `kind`,
+  and `plural` under `spec.targetResource`.
 - `storageModel` defaults to `bundle` when omitted.
 - `visiblePaths` selects public plan fields from `name`, `description`,
   `allowCreate`, and `allowUpdate`.
@@ -123,15 +124,47 @@ Every nested value has finite limits:
 | --- | --- |
 | string | positive `maxLength` |
 | array | `maxItems` and a bounded `items` schema |
-| object | `maxProperties`; fixed objects declare `properties` without `additionalProperties`; open maps use a bounded schema plus `propertyNames.maxLength`; an empty closed object may use `additionalProperties: false` |
-| integer/number | `minimum` and `maximum` |
+| object | `maxProperties`; fixed objects declare `properties` without `additionalProperties`; open maps use a bounded value schema plus the CEL key bound below; an empty closed object may use `additionalProperties: false` |
+| integer/number | finite float64 `minimum` and `maximum` |
 | boolean | no size bound required |
 
-`x-kubernetes-preserve-unknown-fields: true` and schema references are
-forbidden in user parameter schemas. Schema defaults must satisfy their own
-schema. Providers must choose
-limits appropriate to the backend rather than accepting unbounded strings,
-maps, arrays, or numbers.
+Open maps remain supported for values such as environment and configuration
+keys. Bound their keys with exactly one Kubernetes CEL validation; do not use
+`propertyNames`, which Kubernetes structural schemas do not support:
+
+```yaml
+env:
+  type: object
+  maxProperties: 64
+  additionalProperties:
+    type: string
+    maxLength: 256
+  x-kubernetes-validations:
+    - rule: self.all(key, key.size() <= 63)
+      message: map keys must be at most 63 characters
+```
+
+The supported user-schema keyword subset is deliberately limited to keywords
+accepted in Kubernetes structural schemas:
+
+- every type: `type`, `title`, `description`, `default`, and `enum`;
+- strings: `minLength`, `maxLength`, and `pattern`;
+- arrays: `minItems`, `maxItems`, and `items`;
+- objects: `minProperties`, `maxProperties`, `properties`,
+  `additionalProperties`, `required`, and the open-map
+  `x-kubernetes-validations` rule shown above;
+- integers and numbers: `minimum`, `maximum`, and `multipleOf`.
+
+All count keywords are integers from zero through the signed 64-bit maximum,
+except a required `maxLength` is at least one. Minimum counts must not exceed
+their corresponding maxima. `uniqueItems` and
+`x-kubernetes-preserve-unknown-fields` are not in this subset, including
+`x-kubernetes-preserve-unknown-fields: false`. Schema references are forbidden.
+Schema defaults and enum values must be finite Kubernetes-compatible JSON, and
+defaults must satisfy their own schema. Numeric values in nested plan defaults
+and overrides must also be finite; integers must fit the signed 64-bit range.
+Providers must choose limits appropriate to the backend rather than accepting
+unbounded strings, maps, arrays, or numbers.
 
 Do not expose cloud credentials, arbitrary IAM/RAM policies, cross-namespace
 Secret references, or platform-owned overrides as user parameters. Public

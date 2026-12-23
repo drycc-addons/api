@@ -7,7 +7,13 @@ from pathlib import Path
 
 import yaml
 
-from tests.test_conformance import VALID_META, VALID_PLANS, VALID_SCHEMA
+from tests.test_conformance import (
+    VALID_META,
+    VALID_PLANS,
+    VALID_SCHEMA,
+    open_map,
+    xrd,
+)
 
 
 class ConformanceCommandTest(unittest.TestCase):
@@ -36,6 +42,81 @@ class ConformanceCommandTest(unittest.TestCase):
             self.assertEqual(first.stdout, second.stdout)
             self.assertIn("provider-test", first.stdout)
             self.assertIn("1 class", first.stdout)
+
+    def test_malformed_manifest_containers_return_deterministic_errors(self):
+        malformed_documents = {}
+
+        versions = xrd()
+        versions["spec"]["versions"] = [None]
+        malformed_documents["versions-null"] = versions
+
+        parameters = xrd()
+        schema = parameters["spec"]["versions"][0]["schema"][
+            "openAPIV3Schema"
+        ]["properties"]["spec"]["properties"]
+        schema["parameters"] = []
+        malformed_documents["parameters-list"] = parameters
+
+        defaults = xrd()
+        schema = defaults["spec"]["versions"][0]["schema"]["openAPIV3Schema"][
+            "properties"
+        ]["spec"]["properties"]
+        schema["defaults"] = []
+        malformed_documents["defaults-list"] = defaults
+
+        invalid_rule = xrd()
+        schema = invalid_rule["spec"]["versions"][0]["schema"]["openAPIV3Schema"][
+            "properties"
+        ]["spec"]["properties"]["parameters"]["properties"]
+        schema.clear()
+        schema["env"] = open_map()
+        schema["env"]["x-kubernetes-validations"][0]["rule"] = []
+        malformed_documents["map-rule-list"] = invalid_rule
+
+        invalid_keywords = xrd()
+        properties = invalid_keywords["spec"]["versions"][0]["schema"][
+            "openAPIV3Schema"
+        ]["properties"]["spec"]["properties"]["parameters"]["properties"]
+        properties["replicas"] = {
+            "type": "string",
+            "maxLength": 10,
+            "uniqueItems": True,
+            1: "non-string keyword",
+        }
+        malformed_documents["mixed-keyword-types"] = invalid_keywords
+
+        for name, document in malformed_documents.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                manifest = Path(directory) / "manifest.yaml"
+                manifest.write_text(yaml.safe_dump(document), encoding="utf-8")
+                command = [
+                    sys.executable,
+                    "-m",
+                    "conformance",
+                    "manifests",
+                    "--manifest",
+                    str(manifest),
+                ]
+                first = subprocess.run(command, capture_output=True, text=True)
+                second = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(first.returncode, 1)
+                self.assertEqual(first.stdout, "")
+                self.assertTrue(first.stderr.startswith("conformance: error:"))
+                self.assertNotIn("Traceback", first.stderr)
+                self.assertEqual((first.stdout, first.stderr), (second.stdout, second.stderr))
+
+    def test_non_scalar_yaml_keys_return_an_error_without_a_traceback(self):
+        command = [sys.executable, "-m", "conformance", "manifests", "--manifest", "-"]
+        result = subprocess.run(
+            command,
+            input="? [unhashable, key]\n: value\n",
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertTrue(result.stderr.startswith("conformance: error:"))
+        self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":

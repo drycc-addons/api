@@ -43,11 +43,25 @@ VALID_PLANS = [
 
 
 def parameter_schema(properties=None):
-    properties = VALID_SCHEMA if properties is None else properties
+    properties = copy.deepcopy(VALID_SCHEMA) if properties is None else properties
     return {
         "type": "object",
         "maxProperties": len(properties),
         "properties": properties,
+    }
+
+
+def open_map(max_key_length=63):
+    return {
+        "type": "object",
+        "maxProperties": 16,
+        "additionalProperties": {"type": "string", "maxLength": 128},
+        "x-kubernetes-validations": [
+            {
+                "rule": f"self.all(key, key.size() <= {max_key_length})",
+                "message": f"map keys must be at most {max_key_length} characters",
+            }
+        ],
     }
 
 
@@ -179,6 +193,19 @@ class ProviderConformanceTest(unittest.TestCase):
         with self.assertRaisesRegex(ConformanceError, "allow paths"):
             self.validate({"valkey": {"plans": plans}})
 
+    def test_open_maps_with_cel_key_bounds_are_valid(self):
+        schema = {"env": open_map(), "config": open_map(max_key_length=32)}
+        plans = copy.deepcopy(VALID_PLANS)
+        plans[0].update(
+            defaults={"env": {"KEY": "value"}},
+            allowCreate=["env", "config"],
+            allowUpdate=["env"],
+        )
+        self.assertEqual(
+            self.validate({"valkey": {"schema": schema, "plans": plans}}),
+            1,
+        )
+
     def test_user_input_schemas_require_finite_limits(self):
         invalid_schemas = {
             "string": {"type": "string"},
@@ -194,6 +221,27 @@ class ProviderConformanceTest(unittest.TestCase):
                 "type": "object",
                 "maxProperties": 5,
                 "x-kubernetes-preserve-unknown-fields": True,
+            },
+            "preserve-unknown-false": {
+                "type": "object",
+                "maxProperties": 1,
+                "properties": {"name": {"type": "string", "maxLength": 10}},
+                "x-kubernetes-preserve-unknown-fields": False,
+            },
+            "property-names": {
+                **open_map(),
+                "propertyNames": {"maxLength": 63},
+            },
+            "unique-items": {
+                "type": "array",
+                "maxItems": 5,
+                "uniqueItems": True,
+                "items": {"type": "string", "maxLength": 10},
+            },
+            "open-map-without-cel": {
+                "type": "object",
+                "maxProperties": 5,
+                "additionalProperties": {"type": "string", "maxLength": 10},
             },
             "fixed-object-with-additional-properties": {
                 "type": "object",
@@ -214,6 +262,71 @@ class ProviderConformanceTest(unittest.TestCase):
             with self.subTest(name=name):
                 with self.assertRaises(ConformanceError):
                     self.validate({"valkey": {"schema": {"replicas": schema}}})
+
+    def test_numeric_bounds_and_plan_values_must_be_kubernetes_json_numbers(self):
+        invalid_schemas = {
+            "nan-minimum": {
+                "type": "number",
+                "minimum": float("nan"),
+                "maximum": 10,
+            },
+            "infinite-maximum": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": float("inf"),
+            },
+            "out-of-float64-range": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10 ** 400,
+            },
+            "out-of-int64-count": {
+                "type": "array",
+                "maxItems": 2 ** 63,
+                "items": {"type": "string", "maxLength": 10},
+            },
+        }
+        for name, schema in invalid_schemas.items():
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ConformanceError, "finite|range"):
+                    self.validate({"valkey": {"schema": {"replicas": schema}}})
+
+        null_minimum_items = {
+            "type": "array",
+            "minItems": None,
+            "maxItems": 2,
+            "items": {"type": "string", "maxLength": 10},
+        }
+        with self.assertRaisesRegex(ConformanceError, "minItems.*integer"):
+            self.validate({"valkey": {"schema": {"replicas": null_minimum_items}}})
+
+        for field in ("defaults", "overrides"):
+            for name, value in (
+                ("nan", float("nan")),
+                ("negative-infinity", float("-inf")),
+                ("out-of-int64", 2 ** 63),
+            ):
+                with self.subTest(field=field, name=name):
+                    plans = copy.deepcopy(VALID_PLANS)
+                    plans[0][field] = {"nested": [{"value": value}]}
+                    with self.assertRaisesRegex(ConformanceError, "finite|range"):
+                        self.validate({"valkey": {"plans": plans}})
+
+    def test_plural_enforces_dns_label_and_total_lengths(self):
+        label_63 = "a" * 63
+        valid_plurals = [label_63, ".".join((label_63, label_63, label_63, "a" * 61))]
+        invalid_plurals = ["a" * 64, ".".join((label_63, label_63, label_63, "a" * 62))]
+        for plural in valid_plurals:
+            with self.subTest(plural_length=len(plural)):
+                self.assertLessEqual(len(plural), 253)
+                self.assertEqual(
+                    self.validate({"valkey": {"meta": {**VALID_META, "plural": plural}}}),
+                    1,
+                )
+        for plural in invalid_plurals:
+            with self.subTest(plural_length=len(plural)):
+                with self.assertRaisesRegex(ConformanceError, "plural"):
+                    self.validate({"valkey": {"meta": {**VALID_META, "plural": plural}}})
 
     def test_storage_models_are_custom_or_bundle(self):
         for model in ("custom", "bundle"):
@@ -304,6 +417,59 @@ class ManifestConformanceTest(unittest.TestCase):
         del resource["spec"]["targetResource"]["plural"]
         with self.assertRaisesRegex(ConformanceError, "plural"):
             validate_manifest_documents([resource])
+
+    def test_target_resource_requires_exact_api_version(self):
+        invalid_values = {
+            "missing": None,
+            "wrong": "example.io/v1",
+            "wrong-type": ["addons.drycc.cc/v1"],
+        }
+        for name, value in invalid_values.items():
+            with self.subTest(name=name):
+                resource = addon_class()
+                if name == "missing":
+                    del resource["spec"]["targetResource"]["apiVersion"]
+                else:
+                    resource["spec"]["targetResource"]["apiVersion"] = value
+                with self.assertRaisesRegex(ConformanceError, "targetResource.apiVersion"):
+                    validate_manifest_documents([resource])
+
+    def test_open_map_xrd_schema_with_cel_key_bounds_is_valid(self):
+        schema = {"env": open_map(), "config": open_map(max_key_length=32)}
+        addon = addon_class()
+        addon["spec"]["plans"][0].update(
+            defaults={"env": {"KEY": "value"}},
+            allowCreate=["env", "config"],
+            allowUpdate=["env"],
+        )
+        resource = xrd()
+        parameters = resource["spec"]["versions"][0]["schema"][
+            "openAPIV3Schema"
+        ]["properties"]["spec"]["properties"]["parameters"]
+        parameters["maxProperties"] = len(schema)
+        parameters["properties"] = schema
+        self.assertEqual(
+            validate_manifest_documents([addon, resource, composition()]),
+            3,
+        )
+
+    def test_unknown_only_manifests_are_rejected(self):
+        unknown_resources = {
+            "config-map": {
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": {"name": "unrelated"},
+            },
+            "wrong-crd": {
+                "apiVersion": "apiextensions.k8s.io/v1",
+                "kind": "CustomResourceDefinition",
+                "metadata": {"name": "widgets.example.io"},
+            },
+        }
+        for name, resource in unknown_resources.items():
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ConformanceError, "no supported"):
+                    validate_manifest_documents([resource])
 
     def test_class_name_must_match_lower_cased_kind(self):
         with self.assertRaisesRegex(ConformanceError, "kind.lower"):

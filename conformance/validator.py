@@ -1,4 +1,5 @@
 import json
+import math
 import re
 from pathlib import Path
 
@@ -11,6 +12,31 @@ GROUP = "addons.drycc.cc"
 RESERVED_VALUES = {"addon", "instance"}
 SCHEMA_ROOT = Path(__file__).resolve().parents[1] / "schemas"
 PATH_SEGMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+MAP_KEY_RULE = re.compile(r"self\.all\(key, key\.size\(\) <= ([0-9]+)\)")
+DNS_SUBDOMAIN_PATTERN = (
+    r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?"
+    r"(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$"
+)
+API_CRD_NAME = "addonclasses.addons.drycc.cc"
+MIN_INT64 = -(2 ** 63)
+MAX_INT64 = 2 ** 63 - 1
+COMMON_SCHEMA_KEYS = {"type", "title", "description", "default", "enum"}
+SCHEMA_KEYS = {
+    "string": COMMON_SCHEMA_KEYS | {"minLength", "maxLength", "pattern"},
+    "array": COMMON_SCHEMA_KEYS | {"minItems", "maxItems", "items"},
+    "object": COMMON_SCHEMA_KEYS
+    | {
+        "minProperties",
+        "maxProperties",
+        "properties",
+        "additionalProperties",
+        "required",
+        "x-kubernetes-validations",
+    },
+    "integer": COMMON_SCHEMA_KEYS | {"minimum", "maximum", "multipleOf"},
+    "number": COMMON_SCHEMA_KEYS | {"minimum", "maximum", "multipleOf"},
+    "boolean": COMMON_SCHEMA_KEYS,
+}
 
 
 class ConformanceError(ValueError):
@@ -25,6 +51,10 @@ def _construct_unique_mapping(loader, node, deep=False):
     mapping = {}
     for key_node, value_node in node.value:
         key = loader.construct_object(key_node, deep=deep)
+        try:
+            hash(key)
+        except TypeError as error:
+            raise ValueError("YAML mapping keys must be scalar and hashable") from error
         if key in mapping:
             raise ValueError(f"duplicate YAML key {key!r}")
         mapping[key] = loader.construct_object(value_node, deep=deep)
@@ -61,7 +91,7 @@ def _json_schema(filename):
 def _validate_json(instance, schema, label):
     errors = sorted(
         Draft202012Validator(schema).iter_errors(instance),
-        key=lambda error: list(error.absolute_path),
+        key=lambda error: [str(part) for part in error.absolute_path],
     )
     if errors:
         error = errors[0]
@@ -92,6 +122,53 @@ def _is_integer(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _validate_json_value(value, label):
+    if value is None or isinstance(value, (str, bool)):
+        return
+    if isinstance(value, int):
+        if not MIN_INT64 <= value <= MAX_INT64:
+            raise ConformanceError(f"{label}: integer is outside the Kubernetes int64 range")
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ConformanceError(f"{label}: number must be finite")
+        return
+    if isinstance(value, list):
+        for index, child in enumerate(value):
+            _validate_json_value(child, f"{label}[{index}]")
+        return
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if not isinstance(key, str):
+                raise ConformanceError(f"{label}: object keys must be strings")
+            _validate_json_value(child, f"{label}.{key}")
+        return
+    raise ConformanceError(f"{label}: value is not Kubernetes-compatible JSON")
+
+
+def _validate_count(schema, key, label, minimum=0, required=False):
+    if key not in schema:
+        if required:
+            raise ConformanceError(f"{label}: {key} is required")
+        return
+    value = schema[key]
+    if not _is_integer(value) or value < minimum:
+        raise ConformanceError(f"{label}: {key} must be an integer >= {minimum}")
+    if value > MAX_INT64:
+        raise ConformanceError(f"{label}: {key} is outside the Kubernetes int64 range")
+
+
+def _validate_numeric_bound(value, label):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ConformanceError(f"{label}: numeric bound must be a number")
+    try:
+        finite = math.isfinite(float(value))
+    except OverflowError:
+        finite = False
+    if not finite:
+        raise ConformanceError(f"{label}: numeric bound must be finite float64")
+
+
 def _reject_schema_references(value, label):
     if isinstance(value, dict):
         for key, child in value.items():
@@ -103,25 +180,79 @@ def _reject_schema_references(value, label):
             _reject_schema_references(child, label)
 
 
+def _validate_map_key_validations(schema, label):
+    validations = schema.get("x-kubernetes-validations")
+    if not isinstance(validations, list) or len(validations) != 1:
+        raise ConformanceError(
+            f"{label}: open maps require one x-kubernetes-validations map-key rule"
+        )
+    validation = validations[0]
+    if not isinstance(validation, dict) or set(validation) != {"rule", "message"}:
+        raise ConformanceError(f"{label}: map-key validation requires only rule and message")
+    rule = validation.get("rule")
+    if not isinstance(rule, str):
+        raise ConformanceError(f"{label}: map-key validation rule must be a string")
+    match = MAP_KEY_RULE.fullmatch(rule)
+    if match is None:
+        raise ConformanceError(
+            f"{label}: map-key rule must be self.all(key, key.size() <= MAX)"
+        )
+    maximum = int(match.group(1))
+    if not 1 <= maximum <= MAX_INT64:
+        raise ConformanceError(f"{label}: map-key bound is outside the Kubernetes int64 range")
+    message = validation.get("message")
+    if not isinstance(message, str) or not 1 <= len(message) <= 256:
+        raise ConformanceError(f"{label}: map-key validation message must be 1-256 characters")
+
+
 def _validate_parameter_node(schema, label):
     if not isinstance(schema, dict):
         raise ConformanceError(f"{label}: schema must be an object")
-    if schema.get("x-kubernetes-preserve-unknown-fields") is True:
-        raise ConformanceError(f"{label}: unbounded unknown fields are not allowed")
 
     value_type = schema.get("type")
+    if not isinstance(value_type, str) or value_type not in SCHEMA_KEYS:
+        raise ConformanceError(f"{label}: unsupported or missing type {value_type!r}")
+    unsupported = [
+        key
+        for key in schema
+        if not isinstance(key, str) or key not in SCHEMA_KEYS[value_type]
+    ]
+    if unsupported:
+        keyword = sorted(unsupported, key=repr)[0]
+        raise ConformanceError(f"{label}: unsupported schema keyword {keyword!r}")
+    for key in ("title", "description"):
+        if key in schema and not isinstance(schema[key], str):
+            raise ConformanceError(f"{label}: {key} must be a string")
+    if "enum" in schema:
+        if not isinstance(schema["enum"], list) or not schema["enum"]:
+            raise ConformanceError(f"{label}: enum must be a non-empty array")
+        _validate_json_value(schema["enum"], f"{label}.enum")
+
     if value_type == "string":
-        if not _is_integer(schema.get("maxLength")) or schema["maxLength"] < 1:
-            raise ConformanceError(f"{label}: string requires a positive maxLength")
+        _validate_count(schema, "maxLength", label, minimum=1, required=True)
+        _validate_count(schema, "minLength", label)
+        if schema.get("minLength", 0) > schema["maxLength"]:
+            raise ConformanceError(f"{label}: minLength exceeds maxLength")
+        if "pattern" in schema:
+            if not isinstance(schema["pattern"], str):
+                raise ConformanceError(f"{label}: pattern must be a string")
+            try:
+                re.compile(schema["pattern"])
+            except re.error as error:
+                raise ConformanceError(f"{label}: invalid pattern: {error}") from error
     elif value_type == "array":
-        if not _is_integer(schema.get("maxItems")) or schema["maxItems"] < 0:
-            raise ConformanceError(f"{label}: array requires maxItems")
+        _validate_count(schema, "maxItems", label, required=True)
+        _validate_count(schema, "minItems", label)
+        if schema.get("minItems", 0) > schema["maxItems"]:
+            raise ConformanceError(f"{label}: minItems exceeds maxItems")
         if "items" not in schema:
             raise ConformanceError(f"{label}: array requires an item schema")
         _validate_parameter_node(schema["items"], f"{label}.items")
     elif value_type == "object":
-        if not _is_integer(schema.get("maxProperties")) or schema["maxProperties"] < 0:
-            raise ConformanceError(f"{label}: object requires maxProperties")
+        _validate_count(schema, "maxProperties", label, required=True)
+        _validate_count(schema, "minProperties", label)
+        if schema.get("minProperties", 0) > schema["maxProperties"]:
+            raise ConformanceError(f"{label}: minProperties exceeds maxProperties")
         properties = schema.get("properties", {})
         additional = schema.get("additionalProperties")
         if not isinstance(properties, dict):
@@ -131,43 +262,52 @@ def _validate_parameter_node(schema, label):
                 f"{label}: structural objects cannot combine properties and "
                 "additionalProperties"
             )
+        required = schema.get("required", [])
+        if (
+            not isinstance(required, list)
+            or any(not isinstance(name, str) for name in required)
+            or len(set(required)) != len(required)
+            or not set(required).issubset(properties)
+        ):
+            raise ConformanceError(
+                f"{label}: required must contain unique declared property names"
+            )
         for name, child in properties.items():
             if not isinstance(name, str) or not PATH_SEGMENT.fullmatch(name):
                 raise ConformanceError(f"{label}: invalid property name {name!r}")
             _validate_parameter_node(child, f"{label}.{name}")
         if not properties:
             if additional is False:
-                pass
-            elif isinstance(additional, dict):
-                property_names = schema.get("propertyNames", {})
-                if (
-                    not isinstance(property_names, dict)
-                    or not _is_integer(property_names.get("maxLength"))
-                    or property_names["maxLength"] < 1
-                ):
+                if "x-kubernetes-validations" in schema:
                     raise ConformanceError(
-                        f"{label}: open objects require propertyNames.maxLength"
+                        f"{label}: map-key validation requires an open map"
                     )
+            elif isinstance(additional, dict):
+                _validate_map_key_validations(schema, label)
                 _validate_parameter_node(additional, f"{label}.additionalProperties")
             else:
                 raise ConformanceError(
                     f"{label}: object requires properties or bounded additionalProperties"
                 )
+        elif "x-kubernetes-validations" in schema:
+            raise ConformanceError(f"{label}: map-key validation requires an open map")
     elif value_type in {"integer", "number"}:
-        minimum = schema.get("minimum")
-        maximum = schema.get("maximum")
-        if isinstance(minimum, bool) or not isinstance(minimum, (int, float)):
-            raise ConformanceError(f"{label}: {value_type} requires minimum")
-        if isinstance(maximum, bool) or not isinstance(maximum, (int, float)):
-            raise ConformanceError(f"{label}: {value_type} requires maximum")
+        if "minimum" not in schema or "maximum" not in schema:
+            raise ConformanceError(f"{label}: {value_type} requires minimum and maximum")
+        minimum = schema["minimum"]
+        maximum = schema["maximum"]
+        _validate_numeric_bound(minimum, f"{label}.minimum")
+        _validate_numeric_bound(maximum, f"{label}.maximum")
         if minimum > maximum:
             raise ConformanceError(f"{label}: minimum exceeds maximum")
-    elif value_type == "boolean":
-        pass
-    else:
-        raise ConformanceError(f"{label}: unsupported or missing type {value_type!r}")
+        if "multipleOf" in schema:
+            multiple = schema["multipleOf"]
+            _validate_numeric_bound(multiple, f"{label}.multipleOf")
+            if multiple <= 0:
+                raise ConformanceError(f"{label}: multipleOf must be positive")
 
     if "default" in schema:
+        _validate_json_value(schema["default"], f"{label}.default")
         errors = list(Draft202012Validator(schema).iter_errors(schema["default"]))
         if errors:
             raise ConformanceError(f"{label}: default does not satisfy its schema")
@@ -227,6 +367,8 @@ def _validate_plans(plans, schema, label):
 
 
 def _validate_class(class_name, meta, plans, schema, label):
+    _validate_json_value(meta, f"{label}.meta")
+    _validate_json_value(plans, f"{label}.plans")
     _validate_json(meta, _json_schema("meta.schema.json"), f"{label}.meta")
     _validate_json(plans, _json_schema("plans.schema.json"), f"{label}.plans")
     expected_name = meta["kind"].lower()
@@ -316,6 +458,10 @@ def _class_from_manifest(document, label):
     if missing:
         field = sorted(missing)[0]
         raise ConformanceError(f"{label}: missing required targetResource.{field}")
+    if target["apiVersion"] != API_VERSION:
+        raise ConformanceError(
+            f"{label}: spec.targetResource.apiVersion must be {API_VERSION}"
+        )
     meta = {
         "kind": target["kind"],
         "plural": target["plural"],
@@ -338,12 +484,16 @@ def _xrd_from_manifest(document, label):
         raise ConformanceError(f"{label}: XRD requires spec.names.kind and plural")
     kind = names["kind"]
     plural = names["plural"]
+    if not isinstance(kind, str) or not isinstance(plural, str):
+        raise ConformanceError(f"{label}: XRD names.kind and names.plural must be strings")
     if name != f"{plural}.{GROUP}":
         raise ConformanceError(f"{label}: XRD name must be {plural}.{GROUP}")
     versions = spec.get("versions")
     if not isinstance(versions, list) or len(versions) != 1:
         raise ConformanceError(f"{label}: XRD must contain exactly one v1 version")
     version = versions[0]
+    if not isinstance(version, dict):
+        raise ConformanceError(f"{label}: XRD version must be an object")
     if (
         version.get("name") != "v1"
         or version.get("served") is not True
@@ -362,6 +512,13 @@ def _xrd_from_manifest(document, label):
         raise ConformanceError(
             f"{label}: XRD spec schema requires defaults, parameters, and overrides"
         ) from error
+    for field, value in (
+        ("defaults", defaults),
+        ("parameters", parameters),
+        ("overrides", overrides),
+    ):
+        if not isinstance(value, dict):
+            raise ConformanceError(f"{label}: XRD {field} schema must be an object")
     for field, value in (("defaults", defaults), ("overrides", overrides)):
         if value.get("x-kubernetes-preserve-unknown-fields") is not True:
             raise ConformanceError(f"{label}: XRD {field} must preserve platform values")
@@ -374,6 +531,7 @@ def _xrd_from_manifest(document, label):
     properties = parameters["properties"]
     if parameters.get("maxProperties") != len(properties):
         raise ConformanceError(f"{label}: XRD parameters maxProperties must bound the root")
+    _validate_parameter_node(parameters, f"{label}.parameters")
     _validate_parameter_schema(properties, f"{label}.parameters")
     return {
         "name": name,
@@ -382,6 +540,56 @@ def _xrd_from_manifest(document, label):
         "defaultComposition": default_ref["name"],
         "schema": properties,
     }
+
+
+def _owned_crd_from_manifest(document, label):
+    if document.get("apiVersion") != "apiextensions.k8s.io/v1":
+        raise ConformanceError(f"{label}: AddonClass CRD must use apiextensions.k8s.io/v1")
+    name, spec = _manifest_parts(document, label)
+    if name != API_CRD_NAME:
+        raise ConformanceError(f"{label}: unsupported CustomResourceDefinition {name!r}")
+    names = spec.get("names")
+    if (
+        spec.get("group") != GROUP
+        or spec.get("scope") != "Cluster"
+        or not isinstance(names, dict)
+        or names.get("kind") != "AddonClass"
+        or names.get("plural") != "addonclasses"
+    ):
+        raise ConformanceError(f"{label}: invalid AddonClass CRD identity")
+    versions = spec.get("versions")
+    if not isinstance(versions, list) or len(versions) != 1:
+        raise ConformanceError(f"{label}: AddonClass CRD must contain exactly one version")
+    version = versions[0]
+    if (
+        not isinstance(version, dict)
+        or version.get("name") != "v1"
+        or version.get("served") is not True
+        or version.get("storage") is not True
+    ):
+        raise ConformanceError(f"{label}: AddonClass CRD version must be served storage v1")
+    try:
+        spec_schema = version["schema"]["openAPIV3Schema"]["properties"]["spec"]
+        target = spec_schema["properties"]["targetResource"]
+        api_version = target["properties"]["apiVersion"]
+        plural = target["properties"]["plural"]
+    except (KeyError, TypeError) as error:
+        raise ConformanceError(
+            f"{label}: AddonClass CRD requires the targetResource schema"
+        ) from error
+    if not isinstance(target, dict) or not isinstance(api_version, dict):
+        raise ConformanceError(f"{label}: invalid targetResource schema")
+    if api_version.get("enum") != [API_VERSION]:
+        raise ConformanceError(
+            f"{label}: spec.targetResource.apiVersion must allow only {API_VERSION}"
+        )
+    if (
+        not isinstance(plural, dict)
+        or plural.get("maxLength") != 253
+        or plural.get("pattern") != DNS_SUBDOMAIN_PATTERN
+    ):
+        raise ConformanceError(f"{label}: AddonClass CRD plural must bound DNS labels")
+    return name
 
 
 def _composition_from_manifest(document, label):
@@ -409,6 +617,7 @@ def validate_manifest_documents(documents):
     xrds = {}
     compositions = {}
     composition_names = set()
+    api_crd_count = 0
 
     for index, document in enumerate(documents):
         label = f"manifest[{index}]"
@@ -442,6 +651,17 @@ def validate_manifest_documents(documents):
                 raise ConformanceError(f"{label}: duplicate Composition for kind {target_kind!r}")
             composition_names.add(name)
             compositions[target_kind] = name
+        elif resource_kind == "CustomResourceDefinition":
+            metadata = document.get("metadata")
+            if isinstance(metadata, dict) and metadata.get("name") == API_CRD_NAME:
+                _owned_crd_from_manifest(document, label)
+                api_crd_count += 1
+                if api_crd_count > 1:
+                    raise ConformanceError(f"{label}: duplicate AddonClass CRD")
+
+    recognized = len(classes) + len(xrds) + len(compositions) + api_crd_count
+    if recognized == 0:
+        raise ConformanceError("no supported API or provider resources found")
 
     if xrds or compositions:
         if set(classes) != set(xrds):
@@ -464,7 +684,7 @@ def validate_manifest_documents(documents):
                 addon["label"],
             )
 
-    return len(documents)
+    return recognized
 
 
 def resolve_multiplier(multiplier_from, plan, parameters):

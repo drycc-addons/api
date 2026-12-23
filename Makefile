@@ -30,7 +30,7 @@ podman-build-test: check-dev-env
 
 test-style: $(TEST_IMAGE_TARGET)
 	$(RUN_TEST) -m flake8 conformance tests
-	bash -n _tests/api-e2e.sh
+	bash -n _tests/api-e2e.sh _scripts/publish.sh
 	helm lint --strict charts/api
 	git diff --check
 

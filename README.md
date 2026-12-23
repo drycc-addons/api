@@ -36,4 +36,6 @@ Packages are written to `_dist/` without changing `Chart.yaml` or other tracked
 files. Non-tag CI packages use `<version>-testing.<pipeline-number>` and publish
 to `oci://$DRYCC_REGISTRY/$CI_REPO_OWNER/charts-testing`. A tag must be
 `v` plus the base `Chart.yaml` version and publishes to `charts` with the
-unmodified version.
+unmodified version. Publication checks the complete OCI reference before login
+and push, refuses to overwrite an existing testing or stable tag, and fails
+closed when the registry cannot confirm that the tag is absent.

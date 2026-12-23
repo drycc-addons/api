@@ -50,8 +50,9 @@ Source validation checks:
   models;
 - class directory `kind.lower()` naming and DNS-compatible plurals;
 - unique plan names, allow-path syntax, schema coverage, and update subsets;
-- finite string, array, object, map-key, and numeric input limits, with no
-  schema references that could cause external resolution;
+- the supported Kubernetes structural keyword subset, finite string, array,
+  object, CEL map-key, and numeric input limits, with no schema references that
+  could cause external resolution;
 - reserved `addon` and `instance` values in schemas, plans, allow paths, and
   multiplier paths;
 - duplicate provider names, AddonClass names, XR kinds, and XR plurals across
@@ -72,11 +73,15 @@ python3 -m conformance manifests \
   --manifest /tmp/provider-aws.yaml
 ```
 
-Manifest validation checks the complete AddonClass target identity and class
-name, plan semantics, XRD scope and identity, bounded parameter schemas,
-matching AddonClass/XRD identities, one default Composition per XRD, and
-duplicate class, kind, plural, and Composition identities. Unrelated provider
-configuration and RBAC resources are left to provider-specific tests.
+Manifest validation checks the exact AddonClass target API version, kind,
+plural, and class name, plan semantics, XRD scope and identity, bounded
+parameter schemas, matching AddonClass/XRD identities, one default Composition
+per XRD, and duplicate class, kind, plural, and Composition identities. It also
+explicitly validates the owned AddonClass CRD when that resource is rendered.
+Unrelated provider configuration and RBAC resources are allowed beside a
+supported resource and left to provider-specific tests. An input containing no
+supported API or provider resource is an error rather than a successful empty
+catalog.
 
 The API chart itself is checked with:
 
@@ -89,11 +94,11 @@ The rendered API chart contains only the shared AddonClass CRD.
 
 ## Results and determinism
 
-Success prints a stable summary and exits `0`. A contract or YAML error prints
-`conformance: error:` to standard error and exits `1`. Command-line usage
-errors exit `2`. Class directories and validation errors are processed in a
-stable order; output contains no timestamps, random identifiers, network
-results, or cluster state.
+Success prints a stable summary and exits `0`. A contract, malformed container,
+or YAML error prints `conformance: error:` to standard error and exits `1`
+without a traceback. Command-line usage errors exit `2`. Class directories and
+validation errors are processed in a stable order; output contains no
+timestamps, random identifiers, network results, or cluster state.
 
 Unit tests must not open sockets or invoke package managers. Real Kubernetes
 behavior belongs to `make test-e2e`; real cloud acceptance requires separate

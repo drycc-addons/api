@@ -1,7 +1,10 @@
+import copy
 import unittest
 from pathlib import Path
 
 import yaml
+
+from conformance.validator import ConformanceError, validate_manifest_documents
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +24,22 @@ class ChartTest(unittest.TestCase):
         self.assertEqual(resource["metadata"]["name"], "addonclasses.addons.drycc.cc")
         self.assertEqual(resource["spec"]["names"]["kind"], "AddonClass")
         self.assertEqual(resource["spec"]["scope"], "Cluster")
+
+    def test_manifest_conformance_explicitly_validates_the_owned_crd(self):
+        resource = yaml.safe_load(
+            (CHART / "templates" / "addonclasses.addons.drycc.cc.yaml").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(validate_manifest_documents([resource]), 1)
+
+        wrong_api = copy.deepcopy(resource)
+        target = wrong_api["spec"]["versions"][0]["schema"]["openAPIV3Schema"][
+            "properties"
+        ]["spec"]["properties"]["targetResource"]
+        target["properties"]["apiVersion"]["enum"] = ["example.io/v1"]
+        with self.assertRaisesRegex(ConformanceError, "targetResource.apiVersion"):
+            validate_manifest_documents([wrong_api])
 
     def test_crd_requires_complete_target_identity(self):
         resource = yaml.safe_load(
