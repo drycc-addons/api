@@ -1,0 +1,20 @@
+labels:
+  type: exec
+  platform: linux/amd64
+
+steps:
+- name: test-linux
+  image: bash
+  commands:
+  - make test
+  environment:
+    CODENAME:
+      from_secret: codename
+    DEV_REGISTRY:
+      from_secret: dev_registry
+  when:
+    event:
+    - pull_request
+    - push
+    - tag
+    - cron

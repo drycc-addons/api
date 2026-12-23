@@ -1,0 +1,8 @@
+apiVersion: v2
+name: api
+description: Shared AddonClass API for Drycc addon providers
+type: application
+version: 0.1.0
+maintainers:
+  - name: drycc
+    email: dev@drycc.io

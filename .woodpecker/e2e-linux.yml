@@ -1,0 +1,18 @@
+labels:
+  type: e2e
+  platform: linux/amd64
+
+steps:
+- name: e2e-linux
+  image: bash
+  commands:
+  - make test-e2e
+  when:
+    event:
+    - pull_request
+    - push
+    - tag
+    - cron
+
+depends_on:
+- test-linux

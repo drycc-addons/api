@@ -1,0 +1,7 @@
+ARG DEV_REGISTRY
+ARG CODENAME
+FROM ${DEV_REGISTRY}/drycc/python-dev:${CODENAME}
+
+COPY requirements-test.txt /tmp/requirements-test.txt
+RUN . init-stack && \
+    pip3 install --disable-pip-version-check --no-cache-dir -r /tmp/requirements-test.txt

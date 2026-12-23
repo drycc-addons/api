@@ -1,0 +1,154 @@
+# Addon provider contract
+
+The global platform boundaries are defined by
+[`workflow/docs/specs/2026-12-23-addon-platform-design.md`](../../workflow/docs/specs/2026-12-23-addon-platform-design.md).
+This document is the authoritative field contract for every addon provider.
+
+## Ownership and resources
+
+The `api` chart is the only owner of the cluster-scoped
+`addonclasses.addons.drycc.cc` CustomResourceDefinition. Provider charts must not
+package or template that CRD. Each provider owns its AddonClass,
+CompositeResourceDefinition (XRD), Composition, and provider configuration.
+
+Every addon XR and its AddonClass target uses `addons.drycc.cc/v1`. XRs are
+Namespaced and are created in the application namespace.
+
+## Class declarations
+
+A provider class directory contains exactly these declaration inputs:
+
+```text
+<class-name>/
+  meta.yaml
+  plans.yaml
+  schema.yaml
+```
+
+`meta.yaml` supports this contract:
+
+```yaml
+kind: Valkey
+plural: valkeys
+description: Valkey data store
+storageModel: bundle
+visiblePaths: [name, description, allowCreate, allowUpdate]
+multiplierFrom: replicas
+providerConfigRef: drycc-addons
+```
+
+- `kind`, `plural`, and `description` are required.
+- The class directory and rendered `AddonClass.metadata.name` equal
+  `kind.lower()`. Kinds start with an uppercase letter and contain only ASCII
+  letters and digits.
+- `plural` is an explicit DNS subdomain. Consumers must never infer it from the
+  kind. Render `apiVersion`, `kind`, and `plural` under
+  `spec.targetResource`.
+- `storageModel` defaults to `bundle` when omitted.
+- `visiblePaths` selects public plan fields from `name`, `description`,
+  `allowCreate`, and `allowUpdate`.
+- `multiplierFrom` and `providerConfigRef` are optional. The provider config
+  reference names platform-managed identity; it does not identify user
+  credentials.
+- Chart registry, chart name, and chart version are release wiring, not class
+  metadata. Providers must not add `registry`, `chart`, or `chartVersion` to
+  `meta.yaml`.
+
+The JSON Schemas in `schemas/meta.schema.json` and `schemas/plans.schema.json`
+are authoritative for source field types and bounds.
+
+## Plans and write permissions
+
+Every plan has all six fields, including empty maps or lists:
+
+```yaml
+- name: small
+  description: Small instance
+  defaults:
+    replicas: 1
+  overrides: {}
+  allowCreate: [replicas]
+  allowUpdate: [replicas]
+```
+
+Plan names are unique within a class. `defaults` and `overrides` are objects.
+Allow paths use dot-separated schema property names. Every allow path must be
+declared by `schema.yaml`; `allowUpdate` is a subset of `allowCreate`. The root
+properties in `schema.yaml` exactly match the root fields reachable through the
+union of create and update paths.
+
+Plan values merge into an XR in this order, from lowest to highest priority:
+
+1. `defaults` into `spec.defaults`;
+2. filtered user input into `spec.parameters`;
+3. `overrides` into `spec.overrides`.
+
+A backend merges those maps in the same order. Users cannot write
+`spec.overrides`, and an upsert replaces `spec.parameters` completely rather
+than retaining removed fields.
+
+`storageModel` identifies the metering source, not the storage technology:
+
+- `custom`: meter storage from a Kubernetes resource such as a PVC;
+- `bundle`: include storage in the plan.
+
+`multiplierFrom` is a dot-separated path. Resolve its value from plan
+`overrides`, then user `parameters`, then plan `defaults`, then the literal `1`.
+The first map containing the complete path wins. An absent `multiplierFrom`
+also resolves to `1`.
+
+### Reserved dispatch values
+
+`addon` and `instance` are reserved platform dispatch values for the unified
+Helm provider. They must not appear as root keys in plan defaults or overrides,
+as user parameter schemas, or as the first segment of an allow or multiplier
+path. Native cloud provider charts do not accept these dispatch values.
+
+Only a provider Composition may select `addon` and construct `instance`.
+Provider templates must reject unsupported addon selections and must keep
+instance rendering separate from catalog rendering.
+
+## Bounded user input
+
+`schema.yaml` is a map of `spec.parameters` properties, not a complete JSON
+Schema document. It becomes the XRD's structural `parameters` object. The
+rendered object declares `properties`, omits `additionalProperties`, and sets
+`maxProperties` to the number of root properties. Kubernetes structural
+pruning removes undeclared fields; `properties` and `additionalProperties`
+must not be combined. A declaration has at most 50 root properties.
+
+Every nested value has finite limits:
+
+| Type | Required bounds |
+| --- | --- |
+| string | positive `maxLength` |
+| array | `maxItems` and a bounded `items` schema |
+| object | `maxProperties`; fixed objects declare `properties` without `additionalProperties`; open maps use a bounded schema plus `propertyNames.maxLength`; an empty closed object may use `additionalProperties: false` |
+| integer/number | `minimum` and `maximum` |
+| boolean | no size bound required |
+
+`x-kubernetes-preserve-unknown-fields: true` and schema references are
+forbidden in user parameter schemas. Schema defaults must satisfy their own
+schema. Providers must choose
+limits appropriate to the backend rather than accepting unbounded strings,
+maps, arrays, or numbers.
+
+Do not expose cloud credentials, arbitrary IAM/RAM policies, cross-namespace
+Secret references, or platform-owned overrides as user parameters. Public
+network access and deletion behavior require explicit plan policy.
+
+## XRD and Composition identity
+
+XR kinds and plurals are unique across all installed providers. AddonClass
+names are also unique. Use provider-specific kinds when a portable kind would
+collide.
+
+An XRD has exactly one served and referenceable `v1` version and one default
+Composition. Its `spec.defaultCompositionRef.name` identifies the Composition
+whose `spec.compositeTypeRef` targets the same kind and API version. Rendered
+AddonClass and XRD target kinds and plurals must match.
+
+A provider publishes connection data in one Secret in the XR namespace and
+writes its name to `status.connectionSecretName`. The reference name is
+`<xr-name>-connection`. Publish only observed addon connection values; never
+copy ProviderConfig, cloud, IAM, or RAM credentials into this Secret.

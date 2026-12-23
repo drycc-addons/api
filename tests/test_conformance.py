@@ -1,0 +1,328 @@
+import copy
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+from conformance.validator import (
+    ConformanceError,
+    resolve_multiplier,
+    validate_manifest_documents,
+    validate_provider,
+    validate_providers,
+)
+
+
+VALID_META = {
+    "kind": "Valkey",
+    "plural": "valkeys",
+    "description": "Valkey data store",
+    "storageModel": "bundle",
+    "visiblePaths": ["name", "description", "allowCreate", "allowUpdate"],
+}
+
+VALID_SCHEMA = {
+    "replicas": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 7,
+    }
+}
+
+VALID_PLANS = [
+    {
+        "name": "small",
+        "description": "Small instance",
+        "defaults": {"replicas": 1},
+        "overrides": {},
+        "allowCreate": ["replicas"],
+        "allowUpdate": ["replicas"],
+    }
+]
+
+
+def parameter_schema(properties=None):
+    properties = VALID_SCHEMA if properties is None else properties
+    return {
+        "type": "object",
+        "maxProperties": len(properties),
+        "properties": properties,
+    }
+
+
+def addon_class(name="valkey", kind="Valkey", plural="valkeys"):
+    return {
+        "apiVersion": "addons.drycc.cc/v1",
+        "kind": "AddonClass",
+        "metadata": {"name": name},
+        "spec": {
+            "description": "Valkey data store",
+            "storageModel": "bundle",
+            "visiblePaths": ["name", "description", "allowCreate", "allowUpdate"],
+            "targetResource": {
+                "apiVersion": "addons.drycc.cc/v1",
+                "kind": kind,
+                "plural": plural,
+            },
+            "plans": copy.deepcopy(VALID_PLANS),
+        },
+    }
+
+
+def xrd(kind="Valkey", plural="valkeys"):
+    return {
+        "apiVersion": "apiextensions.crossplane.io/v2",
+        "kind": "CompositeResourceDefinition",
+        "metadata": {"name": f"{plural}.addons.drycc.cc"},
+        "spec": {
+            "group": "addons.drycc.cc",
+            "scope": "Namespaced",
+            "names": {"kind": kind, "plural": plural},
+            "defaultCompositionRef": {"name": "valkey.addons.drycc.cc"},
+            "versions": [
+                {
+                    "name": "v1",
+                    "served": True,
+                    "referenceable": True,
+                    "schema": {
+                        "openAPIV3Schema": {
+                            "type": "object",
+                            "properties": {
+                                "spec": {
+                                    "type": "object",
+                                    "required": ["parameters"],
+                                    "properties": {
+                                        "defaults": {
+                                            "type": "object",
+                                            "x-kubernetes-preserve-unknown-fields": True,
+                                        },
+                                        "parameters": parameter_schema(),
+                                        "overrides": {
+                                            "type": "object",
+                                            "x-kubernetes-preserve-unknown-fields": True,
+                                        },
+                                    },
+                                }
+                            },
+                        }
+                    },
+                }
+            ],
+        },
+    }
+
+
+def composition(kind="Valkey"):
+    return {
+        "apiVersion": "apiextensions.crossplane.io/v1",
+        "kind": "Composition",
+        "metadata": {"name": "valkey.addons.drycc.cc"},
+        "spec": {
+            "compositeTypeRef": {
+                "apiVersion": "addons.drycc.cc/v1",
+                "kind": kind,
+            }
+        },
+    }
+
+
+class ProviderConformanceTest(unittest.TestCase):
+    def write_provider(self, root, classes):
+        for class_name, declaration in classes.items():
+            class_dir = root / class_name
+            class_dir.mkdir(parents=True)
+            for filename, value in (
+                ("meta.yaml", declaration.get("meta", VALID_META)),
+                ("plans.yaml", declaration.get("plans", VALID_PLANS)),
+                ("schema.yaml", declaration.get("schema", VALID_SCHEMA)),
+            ):
+                (class_dir / filename).write_text(yaml.safe_dump(value), encoding="utf-8")
+
+    def validate(self, classes):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_provider(root, classes)
+            return validate_provider("provider-test", root)
+
+    def test_valid_provider_class_files_pass(self):
+        self.assertEqual(self.validate({"valkey": {}}), 1)
+
+    def test_class_directory_must_be_lower_cased_kind(self):
+        declaration = {"meta": {**VALID_META, "kind": "Redis"}}
+        with self.assertRaisesRegex(ConformanceError, "kind.lower"):
+            self.validate({"valkey": declaration})
+
+    def test_plan_names_must_be_unique(self):
+        plans = copy.deepcopy(VALID_PLANS)
+        plans.append(copy.deepcopy(plans[0]))
+        with self.assertRaisesRegex(ConformanceError, "duplicate plan"):
+            self.validate({"valkey": {"plans": plans}})
+
+    def test_allow_paths_must_exist_in_the_parameter_schema(self):
+        plans = copy.deepcopy(VALID_PLANS)
+        plans[0]["allowCreate"] = ["missing"]
+        plans[0]["allowUpdate"] = ["missing"]
+        with self.assertRaisesRegex(ConformanceError, "not declared"):
+            self.validate({"valkey": {"plans": plans}})
+
+    def test_update_paths_must_also_be_create_paths(self):
+        plans = copy.deepcopy(VALID_PLANS)
+        plans[0]["allowCreate"] = []
+        with self.assertRaisesRegex(ConformanceError, "allowUpdate"):
+            self.validate({"valkey": {"plans": plans}})
+
+    def test_schema_root_fields_must_be_reachable_through_allow_paths(self):
+        plans = copy.deepcopy(VALID_PLANS)
+        plans[0]["allowCreate"] = []
+        plans[0]["allowUpdate"] = []
+        with self.assertRaisesRegex(ConformanceError, "allow paths"):
+            self.validate({"valkey": {"plans": plans}})
+
+    def test_user_input_schemas_require_finite_limits(self):
+        invalid_schemas = {
+            "string": {"type": "string"},
+            "array": {"type": "array", "items": {"type": "string", "maxLength": 10}},
+            "object": {"type": "object", "additionalProperties": False},
+            "integer": {"type": "integer", "minimum": 1},
+            "map": {
+                "type": "object",
+                "maxProperties": 5,
+                "additionalProperties": {"type": "string", "maxLength": 10},
+            },
+            "preserve-unknown": {
+                "type": "object",
+                "maxProperties": 5,
+                "x-kubernetes-preserve-unknown-fields": True,
+            },
+            "fixed-object-with-additional-properties": {
+                "type": "object",
+                "maxProperties": 1,
+                "properties": {
+                    "name": {"type": "string", "maxLength": 10},
+                },
+                "additionalProperties": False,
+            },
+            "boolean-limit": {"type": "string", "maxLength": True},
+            "external-reference": {
+                "type": "string",
+                "maxLength": 20,
+                "$ref": "https://example.invalid/schema.json",
+            },
+        }
+        for name, schema in invalid_schemas.items():
+            with self.subTest(name=name):
+                with self.assertRaises(ConformanceError):
+                    self.validate({"valkey": {"schema": {"replicas": schema}}})
+
+    def test_storage_models_are_custom_or_bundle(self):
+        for model in ("custom", "bundle"):
+            with self.subTest(model=model):
+                self.assertEqual(
+                    self.validate({"valkey": {"meta": {**VALID_META, "storageModel": model}}}),
+                    1,
+                )
+        with self.assertRaises(ConformanceError):
+            self.validate({"valkey": {"meta": {**VALID_META, "storageModel": "external"}}})
+
+    def test_reserved_dispatch_values_are_rejected_everywhere_users_can_reach_them(self):
+        declarations = []
+        for path in ("addon", "addon.name", "instance", "instance.image"):
+            plans = copy.deepcopy(VALID_PLANS)
+            plans[0]["allowCreate"] = [path]
+            plans[0]["allowUpdate"] = []
+            declarations.append((f"allow {path}", {"plans": plans}))
+        for field in ("defaults", "overrides"):
+            for reserved in ("addon", "instance"):
+                plans = copy.deepcopy(VALID_PLANS)
+                plans[0][field] = {reserved: {}}
+                declarations.append((f"{field} {reserved}", {"plans": plans}))
+        declarations.append(
+            (
+                "schema addon",
+                {
+                    "schema": {
+                        "addon": {"type": "string", "maxLength": 20},
+                    }
+                },
+            )
+        )
+        for name, declaration in declarations:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ConformanceError, "reserved"):
+                    self.validate({"valkey": declaration})
+
+    def test_duplicate_provider_class_and_plural_identities_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = root / "first"
+            second = root / "second"
+            self.write_provider(first, {"valkey": {}})
+            self.write_provider(second, {"valkey": {}})
+            with self.assertRaisesRegex(ConformanceError, "duplicate AddonClass"):
+                validate_providers([("first", first), ("second", second)])
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = root / "first"
+            second = root / "second"
+            self.write_provider(first, {"valkey": {}})
+            self.write_provider(
+                second,
+                {
+                    "redis": {
+                        "meta": {**VALID_META, "kind": "Redis", "plural": "valkeys"}
+                    }
+                },
+            )
+            with self.assertRaisesRegex(ConformanceError, "duplicate target plural"):
+                validate_providers([("first", first), ("second", second)])
+
+
+class MultiplierTest(unittest.TestCase):
+    def test_multiplier_precedence_is_overrides_parameters_defaults_then_one(self):
+        plan = copy.deepcopy(VALID_PLANS)[0]
+        plan["overrides"] = {"replicas": 5}
+        self.assertEqual(resolve_multiplier("replicas", plan, {"replicas": 3}), 5)
+        plan["overrides"] = {}
+        self.assertEqual(resolve_multiplier("replicas", plan, {"replicas": 3}), 3)
+        self.assertEqual(resolve_multiplier("replicas", plan, {}), 1)
+        plan["defaults"] = {"replicas": 2}
+        self.assertEqual(resolve_multiplier("replicas", plan, {}), 2)
+        plan["defaults"] = {}
+        self.assertEqual(resolve_multiplier("replicas", plan, {}), 1)
+        self.assertEqual(resolve_multiplier("", plan, {"replicas": 3}), 1)
+
+
+class ManifestConformanceTest(unittest.TestCase):
+    def test_valid_rendered_catalog_passes(self):
+        documents = [addon_class(), xrd(), composition()]
+        self.assertEqual(validate_manifest_documents(documents), 3)
+
+    def test_target_resource_requires_plural(self):
+        resource = addon_class()
+        del resource["spec"]["targetResource"]["plural"]
+        with self.assertRaisesRegex(ConformanceError, "plural"):
+            validate_manifest_documents([resource])
+
+    def test_class_name_must_match_lower_cased_kind(self):
+        with self.assertRaisesRegex(ConformanceError, "kind.lower"):
+            validate_manifest_documents([addon_class(name="redis")])
+
+    def test_duplicate_manifest_identities_are_rejected(self):
+        with self.assertRaisesRegex(ConformanceError, "duplicate AddonClass"):
+            validate_manifest_documents([addon_class(), addon_class()])
+
+        second = addon_class(name="redis", kind="Redis", plural="valkeys")
+        with self.assertRaisesRegex(ConformanceError, "duplicate target plural"):
+            validate_manifest_documents([addon_class(), second])
+
+    def test_default_composition_must_match_the_xrd(self):
+        resource = xrd()
+        resource["spec"]["defaultCompositionRef"]["name"] = "missing"
+        with self.assertRaisesRegex(ConformanceError, "defaultCompositionRef"):
+            validate_manifest_documents([addon_class(), resource, composition()])
+
+
+if __name__ == "__main__":
+    unittest.main()

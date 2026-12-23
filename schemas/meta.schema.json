@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Drycc addon class metadata",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "plural", "description"],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 63,
+      "pattern": "^[A-Z][A-Za-z0-9]*$"
+    },
+    "plural": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "storageModel": {
+      "type": "string",
+      "enum": ["custom", "bundle"],
+      "default": "bundle"
+    },
+    "multiplierFrom": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_-]*(\\.[A-Za-z_][A-Za-z0-9_-]*)*$"
+    },
+    "visiblePaths": {
+      "type": "array",
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": ["name", "description", "allowCreate", "allowUpdate"]
+      }
+    },
+    "providerConfigRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253
+    }
+  }
+}
