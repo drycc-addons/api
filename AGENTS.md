@@ -35,5 +35,6 @@
 - `make test-e2e` uses an isolated kind cluster and must preserve its cleanup
   trap. Never run it against the current non-kind Kubernetes context.
 - Package versions are supplied with `helm package --version`; builds must not
-  edit tracked files. Testing versions are immutable prereleases and tags are
-  exactly `v` plus the base chart version.
+  edit tracked files. Non-tag testing packages use `1.0.0`; tag packages use
+  the tag version without its leading `v`. Both channels package, authenticate,
+  and push directly without an existence check, matching Drycc components.
