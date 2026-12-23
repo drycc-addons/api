@@ -253,12 +253,12 @@ YAML
 # The target API version is a fixed part of the API contract.
 reject_addon_class wrong-target-api 'apiVersion' wrongapi WrongAPI wrongapis example.io/v1
 
-# Every DNS label is 1-63 characters and the complete plural is at most 253.
+# Every DNS label is 1-63 characters and the complete plural is at most 237.
 label_63="$(printf 'a%.0s' {1..63})"
 reject_addon_class long-plural-label 'plural' longlabel LongLabel \
   "$(printf 'a%.0s' {1..64})" addons.drycc.cc/v1
-label_62="$(printf 'b%.0s' {1..62})"
+label_46="$(printf 'b%.0s' {1..46})"
 reject_addon_class long-plural-total 'plural' totallength TotalLength \
-  "$label_63.$label_63.$label_63.$label_62" addons.drycc.cc/v1
+  "$label_63.$label_63.$label_63.$label_46" addons.drycc.cc/v1
 
 echo "API kind E2E passed: install, structural schemas, lifecycle, and admission"
