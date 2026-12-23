@@ -8,13 +8,12 @@ it in a container with networking disabled.
 ## Test environment
 
 The repository builds `Dockerfile.test` from
-`${DEV_REGISTRY}/drycc/python-dev:${CODENAME}` and installs the pinned
-`requirements-test.txt` into that image. Both variables are required and have
-no repository default:
+`${DEV_REGISTRY}/drycc/python-dev:latest` and installs the pinned
+`requirements-test.txt` into that image. `DEV_REGISTRY` is required and has no
+repository default:
 
 ```bash
 export DEV_REGISTRY=<development-registry>
-export CODENAME=<base-image-codename>
 make test
 ```
 

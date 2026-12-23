@@ -1,6 +1,5 @@
 ARG DEV_REGISTRY
-ARG CODENAME
-FROM ${DEV_REGISTRY}/drycc/python-dev:${CODENAME}
+FROM ${DEV_REGISTRY}/drycc/python-dev:latest
 
 COPY requirements-test.txt /tmp/requirements-test.txt
 RUN . init-stack && \

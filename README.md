@@ -12,7 +12,6 @@ conformance suite.
 
 ```bash
 export DEV_REGISTRY=<development-registry>
-export CODENAME=<base-image-codename>
 make test
 helm template drycc-addons-api charts/api
 ```
