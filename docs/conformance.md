@@ -48,7 +48,8 @@ Source validation checks:
 
 - metadata and plan JSON Schemas, including required target plural and storage
   models;
-- class directory `kind.lower()` naming and DNS-compatible plurals;
+- class directory `kind.lower()` naming and DNS-compatible plurals bounded to
+  237 characters for the API group;
 - unique plan names, allow-path syntax, schema coverage, and update subsets;
 - the supported Kubernetes structural keyword subset, finite string, array,
   object, CEL map-key, and numeric input limits, with no schema references that
@@ -73,21 +74,29 @@ python3 -m conformance manifests \
   --manifest /tmp/provider-aws.yaml
 ```
 
-Manifest validation checks the exact AddonClass target API version, kind,
-plural, and class name, plan semantics, XRD scope and identity, bounded
-parameter schemas, matching AddonClass/XRD identities, one default Composition
-per XRD, and duplicate class, kind, plural, and Composition identities. It also
-explicitly validates the owned AddonClass CRD when that resource is rendered.
-Unrelated provider configuration and RBAC resources are allowed beside a
-supported resource and left to provider-specific tests. An input containing no
-supported API or provider resource is an error rather than a successful empty
-catalog.
+Manifest validation defaults to `--mode provider`. Provider mode validates
+AddonClasses, XRDs, and Compositions, and rejects the API-owned
+`addonclasses.addons.drycc.cc` CRD even when the rest of the catalog is valid.
+Use `--mode api` only for the API chart; that mode explicitly validates the
+shared CRD. Unrelated provider configuration and RBAC resources are allowed
+beside a supported resource and left to provider-specific tests. An input
+containing no supported API or provider resource is an error rather than a
+successful empty catalog.
+
+Both modes check the exact AddonClass target API version, kind, plural, and
+class name, plan semantics, XRD scope and identity, bounded parameter schemas,
+matching AddonClass/XRD identities, one default Composition per XRD, and
+duplicate class, kind, plural, and Composition identities. XRD plurals are DNS
+subdomains of at most 237 characters. Every rendered XRD `metadata.name` must
+be exactly `<plural>.addons.drycc.cc` and at most 253 characters; these checks
+do not rely on a matching AddonClass being present.
 
 The API chart itself is checked with:
 
 ```bash
 make test-chart
-helm template drycc-addons-api charts/api
+helm template drycc-addons-api charts/api \
+  | python3 -m conformance manifests --mode api --manifest -
 ```
 
 The rendered API chart contains only the shared AddonClass CRD.

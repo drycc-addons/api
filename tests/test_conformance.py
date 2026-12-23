@@ -127,6 +127,17 @@ def xrd(kind="Valkey", plural="valkeys"):
     }
 
 
+def addon_class_crd():
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "charts"
+        / "api"
+        / "templates"
+        / "addonclasses.addons.drycc.cc.yaml"
+    )
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
 def composition(kind="Valkey"):
     return {
         "apiVersion": "apiextensions.crossplane.io/v1",
@@ -312,13 +323,13 @@ class ProviderConformanceTest(unittest.TestCase):
                     with self.assertRaisesRegex(ConformanceError, "finite|range"):
                         self.validate({"valkey": {"plans": plans}})
 
-    def test_plural_enforces_dns_label_and_total_lengths(self):
+    def test_plural_enforces_dns_label_and_xrd_name_lengths(self):
         label_63 = "a" * 63
-        valid_plurals = [label_63, ".".join((label_63, label_63, label_63, "a" * 61))]
-        invalid_plurals = ["a" * 64, ".".join((label_63, label_63, label_63, "a" * 62))]
+        valid_plurals = [label_63, ".".join((label_63, label_63, label_63, "a" * 45))]
+        invalid_plurals = ["a" * 64, ".".join((label_63, label_63, label_63, "a" * 46))]
         for plural in valid_plurals:
             with self.subTest(plural_length=len(plural)):
-                self.assertLessEqual(len(plural), 253)
+                self.assertLessEqual(len(plural), 237)
                 self.assertEqual(
                     self.validate({"valkey": {"meta": {**VALID_META, "plural": plural}}}),
                     1,
@@ -411,6 +422,34 @@ class ManifestConformanceTest(unittest.TestCase):
     def test_valid_rendered_catalog_passes(self):
         documents = [addon_class(), xrd(), composition()]
         self.assertEqual(validate_manifest_documents(documents), 3)
+
+    def test_provider_mode_rejects_the_api_owned_crd_in_a_valid_catalog(self):
+        documents = [addon_class(), xrd(), composition(), addon_class_crd()]
+        with self.assertRaisesRegex(ConformanceError, "api chart"):
+            validate_manifest_documents(documents)
+
+    def test_xrd_plural_and_metadata_name_have_independent_length_checks(self):
+        label_63 = "a" * 63
+        plural_237 = ".".join((label_63, label_63, label_63, "a" * 45))
+        documents = [xrd(plural=plural_237), addon_class(plural=plural_237), composition()]
+        self.assertEqual(len(documents[0]["metadata"]["name"]), 253)
+        self.assertEqual(validate_manifest_documents(documents), 3)
+
+        plural_238 = ".".join((label_63, label_63, label_63, "a" * 46))
+        invalid_plural = xrd(plural=plural_238)
+        invalid_plural["metadata"]["name"] = "short"
+        with self.assertRaisesRegex(ConformanceError, "plural.*237"):
+            validate_manifest_documents([invalid_plural, addon_class(plural=plural_238)])
+
+        invalid_name = xrd()
+        invalid_name["metadata"]["name"] = "a" * 254
+        with self.assertRaisesRegex(ConformanceError, "metadata.name.*253"):
+            validate_manifest_documents([invalid_name, addon_class()])
+
+        mismatched_name = xrd()
+        mismatched_name["metadata"]["name"] = "wrong.addons.drycc.cc"
+        with self.assertRaisesRegex(ConformanceError, "XRD name must be valkeys.addons.drycc.cc"):
+            validate_manifest_documents([mismatched_name, addon_class()])
 
     def test_target_resource_requires_plural(self):
         resource = addon_class()

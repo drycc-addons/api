@@ -11,12 +11,35 @@ from tests.test_conformance import (
     VALID_META,
     VALID_PLANS,
     VALID_SCHEMA,
+    addon_class_crd,
     open_map,
     xrd,
 )
 
 
 class ConformanceCommandTest(unittest.TestCase):
+    def test_manifest_modes_enforce_api_chart_ownership(self):
+        manifest = yaml.safe_dump(addon_class_crd())
+        base_command = [sys.executable, "-m", "conformance", "manifests"]
+
+        provider = subprocess.run(
+            [*base_command, "--manifest", "-"],
+            input=manifest,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(provider.returncode, 1)
+        self.assertIn("api chart", provider.stderr)
+
+        api = subprocess.run(
+            [*base_command, "--mode", "api", "--manifest", "-"],
+            input=manifest,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(api.returncode, 0, api.stderr)
+        self.assertIn("1 resources", api.stdout)
+
     def test_sources_command_is_deterministic_and_reports_the_class_count(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

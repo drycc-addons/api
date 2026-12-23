@@ -14,6 +14,14 @@ CompositeResourceDefinition (XRD), Composition, and provider configuration.
 Every addon XR and its AddonClass target uses `addons.drycc.cc/v1`. XRs are
 Namespaced and are created in the application namespace.
 
+Runtime-managed upstream `Provider` resources carry
+`app.kubernetes.io/instance: drycc-addons-runtime`. Every provider-owned XRD
+carries `app.kubernetes.io/instance` set to its Helm release name,
+`drycc-addons-provider-<provider>` (for example,
+`drycc-addons-provider-helm`). Native providers follow the same convention.
+Installation health gates select exactly these labels and reject an empty XRD
+selection instead of treating an absent catalog as healthy.
+
 ## Class declarations
 
 A provider class directory contains exactly these declaration inputs:
@@ -42,9 +50,10 @@ providerConfigRef: drycc-addons
   `kind.lower()`. Kinds start with an uppercase letter and contain only ASCII
   letters and digits.
 - `plural` is an explicit DNS subdomain. Each dot-separated label is 1-63
-  characters and the complete value is at most 253 characters. Consumers must
-  never infer it from the kind. Render exactly `addons.drycc.cc/v1`, `kind`,
-  and `plural` under `spec.targetResource`.
+  characters and the complete value is at most 237 characters, leaving room for
+  the `.addons.drycc.cc` suffix within the XRD's 253-character name limit.
+  Consumers must never infer it from the kind. Render exactly
+  `addons.drycc.cc/v1`, `kind`, and `plural` under `spec.targetResource`.
 - `storageModel` defaults to `bundle` when omitted.
 - `visiblePaths` selects public plan fields from `name`, `description`,
   `allowCreate`, and `allowUpdate`.
@@ -179,7 +188,10 @@ collide.
 An XRD has exactly one served and referenceable `v1` version and one default
 Composition. Its `spec.defaultCompositionRef.name` identifies the Composition
 whose `spec.compositeTypeRef` targets the same kind and API version. Rendered
-AddonClass and XRD target kinds and plurals must match.
+AddonClass and XRD target kinds and plurals must match. The XRD
+`metadata.name` is exactly `<plural>.addons.drycc.cc` and is at most 253
+characters; conformance checks this identity and length directly on every
+rendered XRD.
 
 A provider publishes connection data in one Secret in the XR namespace and
 writes its name to `status.connectionSecretName`. The reference name is

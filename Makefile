@@ -39,7 +39,7 @@ test-unit: $(TEST_IMAGE_TARGET)
 
 test-chart: $(TEST_IMAGE_TARGET)
 	helm lint --strict charts/api
-	helm template drycc-addons-api charts/api | $(RUN_TEST) -m conformance manifests --manifest -
+	helm template drycc-addons-api charts/api | $(RUN_TEST) -m conformance manifests --mode api --manifest -
 
 conformance: $(TEST_IMAGE_TARGET)
 	@test -n "$(PROVIDERS)" || { echo "PROVIDERS must contain name=class-directory entries" >&2; exit 2; }

@@ -31,7 +31,7 @@ class ChartTest(unittest.TestCase):
                 encoding="utf-8"
             )
         )
-        self.assertEqual(validate_manifest_documents([resource]), 1)
+        self.assertEqual(validate_manifest_documents([resource], mode="api"), 1)
 
         wrong_api = copy.deepcopy(resource)
         target = wrong_api["spec"]["versions"][0]["schema"]["openAPIV3Schema"][
@@ -39,7 +39,7 @@ class ChartTest(unittest.TestCase):
         ]["spec"]["properties"]["targetResource"]
         target["properties"]["apiVersion"]["enum"] = ["example.io/v1"]
         with self.assertRaisesRegex(ConformanceError, "targetResource.apiVersion"):
-            validate_manifest_documents([wrong_api])
+            validate_manifest_documents([wrong_api], mode="api")
 
     def test_crd_requires_complete_target_identity(self):
         resource = yaml.safe_load(
@@ -55,6 +55,7 @@ class ChartTest(unittest.TestCase):
             set(target["required"]),
             {"apiVersion", "kind", "plural"},
         )
+        self.assertEqual(target["properties"]["plural"]["maxLength"], 237)
         self.assertEqual(version["schema"]["openAPIV3Schema"]["properties"]["spec"][
             "properties"
         ]["plans"]["x-kubernetes-list-map-keys"], ["name"])

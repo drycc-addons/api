@@ -38,6 +38,12 @@ def _parser():
 
     manifests = commands.add_parser("manifests", help="validate rendered YAML resources")
     manifests.add_argument(
+        "--mode",
+        choices=("provider", "api"),
+        default="provider",
+        help="resource ownership mode (default: provider)",
+    )
+    manifests.add_argument(
         "--manifest",
         action="append",
         required=True,
@@ -76,7 +82,7 @@ def main(argv=None):
             print(f"source conformance passed: {names} ({count} {noun})")
         else:
             documents = _load_manifests(args.manifest)
-            count = validate_manifest_documents(documents)
+            count = validate_manifest_documents(documents, mode=args.mode)
             print(
                 f"manifest conformance passed: {count} resources "
                 f"from {len(args.manifest)} file(s)"

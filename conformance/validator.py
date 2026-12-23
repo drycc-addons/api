@@ -18,6 +18,8 @@ DNS_SUBDOMAIN_PATTERN = (
     r"(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$"
 )
 API_CRD_NAME = "addonclasses.addons.drycc.cc"
+MAX_PLURAL_LENGTH = 237
+MAX_XRD_NAME_LENGTH = 253
 MIN_INT64 = -(2 ** 63)
 MAX_INT64 = 2 ** 63 - 1
 COMMON_SCHEMA_KEYS = {"type", "title", "description", "default", "enum"}
@@ -491,6 +493,18 @@ def _xrd_from_manifest(document, label):
     plural = names["plural"]
     if not isinstance(kind, str) or not isinstance(plural, str):
         raise ConformanceError(f"{label}: XRD names.kind and names.plural must be strings")
+    if (
+        len(plural) > MAX_PLURAL_LENGTH
+        or re.fullmatch(DNS_SUBDOMAIN_PATTERN, plural) is None
+    ):
+        raise ConformanceError(
+            f"{label}: XRD plural must be a DNS subdomain of at most "
+            f"{MAX_PLURAL_LENGTH} characters"
+        )
+    if len(name) > MAX_XRD_NAME_LENGTH:
+        raise ConformanceError(
+            f"{label}: XRD metadata.name must be at most {MAX_XRD_NAME_LENGTH} characters"
+        )
     if name != f"{plural}.{GROUP}":
         raise ConformanceError(f"{label}: XRD name must be {plural}.{GROUP}")
     versions = spec.get("versions")
@@ -590,7 +604,7 @@ def _owned_crd_from_manifest(document, label):
         )
     if (
         not isinstance(plural, dict)
-        or plural.get("maxLength") != 253
+        or plural.get("maxLength") != MAX_PLURAL_LENGTH
         or plural.get("pattern") != DNS_SUBDOMAIN_PATTERN
     ):
         raise ConformanceError(f"{label}: AddonClass CRD plural must bound DNS labels")
@@ -611,7 +625,9 @@ def _composition_from_manifest(document, label):
     return name, target["kind"]
 
 
-def validate_manifest_documents(documents):
+def validate_manifest_documents(documents, mode="provider"):
+    if mode not in {"api", "provider"}:
+        raise ConformanceError("manifest mode must be 'api' or 'provider'")
     documents = [document for document in documents if document is not None]
     if not documents:
         raise ConformanceError("no rendered manifests supplied")
@@ -659,6 +675,10 @@ def validate_manifest_documents(documents):
         elif resource_kind == "CustomResourceDefinition":
             metadata = document.get("metadata")
             if isinstance(metadata, dict) and metadata.get("name") == API_CRD_NAME:
+                if mode != "api":
+                    raise ConformanceError(
+                        f"{label}: {API_CRD_NAME} is owned exclusively by the api chart"
+                    )
                 _owned_crd_from_manifest(document, label)
                 api_crd_count += 1
                 if api_crd_count > 1:
