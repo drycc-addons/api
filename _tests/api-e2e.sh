@@ -46,7 +46,7 @@ kind "${create_args[@]}"
 helm --kube-context "$context" upgrade --install drycc-addons-api charts/api \
   --namespace drycc-addons --create-namespace --wait
 kubectl --context "$context" wait --for=condition=Established \
-  --timeout=60s crd/addonclasses.addons.drycc.cc
+  --timeout=60s crd/addonclasses.addons.drycc.dev
 
 # A repeated installation must reconcile the same shared API without changes.
 helm --kube-context "$context" upgrade --install drycc-addons-api charts/api \
@@ -56,9 +56,9 @@ helm --kube-context "$context" upgrade --install drycc-addons-api charts/api \
 # maps, and enforce map-key bounds through Kubernetes CEL admission.
 kubectl --context "$context" apply -f _tests/fixtures/structural-crd.yaml
 kubectl --context "$context" wait --for=condition=Established \
-  --timeout=60s crd/structuraltests.conformance.drycc.cc
+  --timeout=60s crd/structuraltests.conformance.drycc.dev
 cat <<'YAML' | kubectl --context "$context" apply -f -
-apiVersion: conformance.drycc.cc/v1
+apiVersion: conformance.drycc.dev/v1
 kind: StructuralTest
 metadata:
   name: valid
@@ -77,7 +77,7 @@ spec:
 YAML
 long_key="$(printf 'a%.0s' {1..64})"
 if kubectl --context "$context" apply -f - >"$tmpdir/long-map-key.log" 2>&1 <<YAML
-apiVersion: conformance.drycc.cc/v1
+apiVersion: conformance.drycc.dev/v1
 kind: StructuralTest
 metadata:
   name: long-map-key
@@ -101,7 +101,7 @@ fi
 grep -q 'map keys must be at most 63 characters' "$tmpdir/long-map-key.log"
 
 cat <<'YAML' | kubectl --context "$context" apply -f -
-apiVersion: addons.drycc.cc/v1
+apiVersion: addons.drycc.dev/v1
 kind: AddonClass
 metadata:
   name: valkey
@@ -110,7 +110,7 @@ spec:
   storageModel: bundle
   visiblePaths: [name, description, allowCreate, allowUpdate]
   targetResource:
-    apiVersion: addons.drycc.cc/v1
+    apiVersion: addons.drycc.dev/v1
     kind: Valkey
     plural: valkeys
   plans:
@@ -136,14 +136,14 @@ fi
 
 # Missing plural must be rejected by structural schema admission.
 if kubectl --context "$context" apply -f - >"$tmpdir/missing-plural.log" 2>&1 <<'YAML'
-apiVersion: addons.drycc.cc/v1
+apiVersion: addons.drycc.dev/v1
 kind: AddonClass
 metadata:
   name: missingplural
 spec:
   description: Missing plural
   targetResource:
-    apiVersion: addons.drycc.cc/v1
+    apiVersion: addons.drycc.dev/v1
     kind: MissingPlural
   plans:
     - name: small
@@ -161,14 +161,14 @@ grep -q 'plural' "$tmpdir/missing-plural.log"
 
 # The current Controller lookup requires metadata.name == kind.lower().
 if kubectl --context "$context" apply -f - >"$tmpdir/class-name.log" 2>&1 <<'YAML'
-apiVersion: addons.drycc.cc/v1
+apiVersion: addons.drycc.dev/v1
 kind: AddonClass
 metadata:
   name: redis
 spec:
   description: Wrong class name
   targetResource:
-    apiVersion: addons.drycc.cc/v1
+    apiVersion: addons.drycc.dev/v1
     kind: Valkey
     plural: valkeys
   plans:
@@ -187,14 +187,14 @@ grep -q 'kind.lower' "$tmpdir/class-name.log"
 
 # Plan names are map keys and must be unique at admission time.
 if kubectl --context "$context" apply -f - >"$tmpdir/duplicate-plan.log" 2>&1 <<'YAML'
-apiVersion: addons.drycc.cc/v1
+apiVersion: addons.drycc.dev/v1
 kind: AddonClass
 metadata:
   name: valkey
 spec:
   description: Duplicate plans
   targetResource:
-    apiVersion: addons.drycc.cc/v1
+    apiVersion: addons.drycc.dev/v1
     kind: Valkey
     plural: valkeys
   plans:
@@ -225,7 +225,7 @@ reject_addon_class() {
   local plural=$5
   local target_api_version=$6
   if kubectl --context "$context" apply -f - >"$tmpdir/$log_name.log" 2>&1 <<YAML
-apiVersion: addons.drycc.cc/v1
+apiVersion: addons.drycc.dev/v1
 kind: AddonClass
 metadata:
   name: $class_name
@@ -253,12 +253,12 @@ YAML
 # The target API version is a fixed part of the API contract.
 reject_addon_class wrong-target-api 'apiVersion' wrongapi WrongAPI wrongapis example.io/v1
 
-# Every DNS label is 1-63 characters and the complete plural is at most 237.
+# Every DNS label is 1-63 characters and the complete plural is at most 236.
 label_63="$(printf 'a%.0s' {1..63})"
 reject_addon_class long-plural-label 'plural' longlabel LongLabel \
-  "$(printf 'a%.0s' {1..64})" addons.drycc.cc/v1
-label_46="$(printf 'b%.0s' {1..46})"
+  "$(printf 'a%.0s' {1..64})" addons.drycc.dev/v1
+label_46="$(printf 'b%.0s' {1..45})"
 reject_addon_class long-plural-total 'plural' totallength TotalLength \
-  "$label_63.$label_63.$label_63.$label_46" addons.drycc.cc/v1
+  "$label_63.$label_63.$label_63.$label_46" addons.drycc.dev/v1
 
 echo "API kind E2E passed: install, structural schemas, lifecycle, and admission"

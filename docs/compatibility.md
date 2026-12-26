@@ -2,7 +2,7 @@
 
 ## Stable interface
 
-Consumers use `addons.drycc.cc/v1` and the complete target identity:
+Consumers use `addons.drycc.dev/v1` and the complete target identity:
 `targetResource.apiVersion`, `targetResource.kind`, and
 `targetResource.plural`. The plural is explicit in every client and storage
 layer. Addon XRs are Namespaced; AddonClasses are cluster-scoped.

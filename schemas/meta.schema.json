@@ -14,7 +14,7 @@
     "plural": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 237,
+      "maxLength": 236,
       "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$"
     },
     "description": {

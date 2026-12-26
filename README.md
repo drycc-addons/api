@@ -1,7 +1,7 @@
 # Drycc Addons API
 
 This repository publishes the `api` Helm chart, the sole owner of
-`addonclasses.addons.drycc.cc`, and the provider-neutral contract and offline
+`addonclasses.addons.drycc.dev`, and the provider-neutral contract and offline
 conformance suite.
 
 - [Provider contract](docs/provider-contract.md)

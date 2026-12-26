@@ -1,9 +1,9 @@
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
-  name: addonclasses.addons.drycc.cc
+  name: addonclasses.addons.drycc.dev
 spec:
-  group: addons.drycc.cc
+  group: addons.drycc.dev
   scope: Cluster
   names:
     plural: addonclasses
@@ -51,7 +51,7 @@ spec:
                   properties:
                     apiVersion:
                       type: string
-                      enum: [addons.drycc.cc/v1]
+                      enum: [addons.drycc.dev/v1]
                     kind:
                       type: string
                       minLength: 1
@@ -60,7 +60,7 @@ spec:
                     plural:
                       type: string
                       minLength: 1
-                      maxLength: 237
+                      maxLength: 236
                       pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$'
                     metadata:
                       type: object

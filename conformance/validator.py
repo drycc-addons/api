@@ -7,8 +7,8 @@ import yaml
 from jsonschema import Draft202012Validator
 
 
-API_VERSION = "addons.drycc.cc/v1"
-GROUP = "addons.drycc.cc"
+API_VERSION = "addons.drycc.dev/v1"
+GROUP = "addons.drycc.dev"
 RESERVED_VALUES = {"addon", "instance"}
 SCHEMA_ROOT = Path(__file__).resolve().parents[1] / "schemas"
 PATH_SEGMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
@@ -17,9 +17,9 @@ DNS_SUBDOMAIN_PATTERN = (
     r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?"
     r"(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$"
 )
-API_CRD_NAME = "addonclasses.addons.drycc.cc"
-MAX_PLURAL_LENGTH = 237
+API_CRD_NAME = "addonclasses.addons.drycc.dev"
 MAX_XRD_NAME_LENGTH = 253
+MAX_PLURAL_LENGTH = MAX_XRD_NAME_LENGTH - len(GROUP) - 1
 MIN_INT64 = -(2 ** 63)
 MAX_INT64 = 2 ** 63 - 1
 COMMON_SCHEMA_KEYS = {"type", "title", "description", "default", "enum"}

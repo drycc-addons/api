@@ -8,7 +8,7 @@
 ## Ownership
 
 - The chart name and repository name are exactly `api`.
-- `charts/api` is the only owner of `addonclasses.addons.drycc.cc`. Do not add
+- `charts/api` is the only owner of `addonclasses.addons.drycc.dev`. Do not add
   provider XRDs, Compositions, AddonClasses, runtime deployments, or per-service
   resources to this chart.
 - `docs/provider-contract.md` owns provider-facing field semantics. Update the

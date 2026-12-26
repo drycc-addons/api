@@ -21,13 +21,13 @@ class ChartTest(unittest.TestCase):
         self.assertEqual(len(template_paths), 1)
         resource = yaml.safe_load(template_paths[0].read_text(encoding="utf-8"))
         self.assertEqual(resource["kind"], "CustomResourceDefinition")
-        self.assertEqual(resource["metadata"]["name"], "addonclasses.addons.drycc.cc")
+        self.assertEqual(resource["metadata"]["name"], "addonclasses.addons.drycc.dev")
         self.assertEqual(resource["spec"]["names"]["kind"], "AddonClass")
         self.assertEqual(resource["spec"]["scope"], "Cluster")
 
     def test_manifest_conformance_explicitly_validates_the_owned_crd(self):
         resource = yaml.safe_load(
-            (CHART / "templates" / "addonclasses.addons.drycc.cc.yaml").read_text(
+            (CHART / "templates" / "addonclasses.addons.drycc.dev.yaml").read_text(
                 encoding="utf-8"
             )
         )
@@ -43,7 +43,7 @@ class ChartTest(unittest.TestCase):
 
     def test_crd_requires_complete_target_identity(self):
         resource = yaml.safe_load(
-            (CHART / "templates" / "addonclasses.addons.drycc.cc.yaml").read_text(
+            (CHART / "templates" / "addonclasses.addons.drycc.dev.yaml").read_text(
                 encoding="utf-8"
             )
         )
@@ -55,14 +55,14 @@ class ChartTest(unittest.TestCase):
             set(target["required"]),
             {"apiVersion", "kind", "plural"},
         )
-        self.assertEqual(target["properties"]["plural"]["maxLength"], 237)
+        self.assertEqual(target["properties"]["plural"]["maxLength"], 236)
         self.assertEqual(version["schema"]["openAPIV3Schema"]["properties"]["spec"][
             "properties"
         ]["plans"]["x-kubernetes-list-map-keys"], ["name"])
 
     def test_crd_uses_kubernetes_structural_collection_rules(self):
         resource = yaml.safe_load(
-            (CHART / "templates" / "addonclasses.addons.drycc.cc.yaml").read_text(
+            (CHART / "templates" / "addonclasses.addons.drycc.dev.yaml").read_text(
                 encoding="utf-8"
             )
         )

@@ -67,7 +67,7 @@ def open_map(max_key_length=63):
 
 def addon_class(name="valkey", kind="Valkey", plural="valkeys"):
     return {
-        "apiVersion": "addons.drycc.cc/v1",
+        "apiVersion": "addons.drycc.dev/v1",
         "kind": "AddonClass",
         "metadata": {"name": name},
         "spec": {
@@ -75,7 +75,7 @@ def addon_class(name="valkey", kind="Valkey", plural="valkeys"):
             "storageModel": "bundle",
             "visiblePaths": ["name", "description", "allowCreate", "allowUpdate"],
             "targetResource": {
-                "apiVersion": "addons.drycc.cc/v1",
+                "apiVersion": "addons.drycc.dev/v1",
                 "kind": kind,
                 "plural": plural,
             },
@@ -88,12 +88,12 @@ def xrd(kind="Valkey", plural="valkeys"):
     return {
         "apiVersion": "apiextensions.crossplane.io/v2",
         "kind": "CompositeResourceDefinition",
-        "metadata": {"name": f"{plural}.addons.drycc.cc"},
+        "metadata": {"name": f"{plural}.addons.drycc.dev"},
         "spec": {
-            "group": "addons.drycc.cc",
+            "group": "addons.drycc.dev",
             "scope": "Namespaced",
             "names": {"kind": kind, "plural": plural},
-            "defaultCompositionRef": {"name": "valkey.addons.drycc.cc"},
+            "defaultCompositionRef": {"name": "valkey.addons.drycc.dev"},
             "versions": [
                 {
                     "name": "v1",
@@ -133,7 +133,7 @@ def addon_class_crd():
         / "charts"
         / "api"
         / "templates"
-        / "addonclasses.addons.drycc.cc.yaml"
+        / "addonclasses.addons.drycc.dev.yaml"
     )
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
@@ -142,10 +142,10 @@ def composition(kind="Valkey"):
     return {
         "apiVersion": "apiextensions.crossplane.io/v1",
         "kind": "Composition",
-        "metadata": {"name": "valkey.addons.drycc.cc"},
+        "metadata": {"name": "valkey.addons.drycc.dev"},
         "spec": {
             "compositeTypeRef": {
-                "apiVersion": "addons.drycc.cc/v1",
+                "apiVersion": "addons.drycc.dev/v1",
                 "kind": kind,
             }
         },
@@ -325,11 +325,11 @@ class ProviderConformanceTest(unittest.TestCase):
 
     def test_plural_enforces_dns_label_and_xrd_name_lengths(self):
         label_63 = "a" * 63
-        valid_plurals = [label_63, ".".join((label_63, label_63, label_63, "a" * 45))]
-        invalid_plurals = ["a" * 64, ".".join((label_63, label_63, label_63, "a" * 46))]
+        valid_plurals = [label_63, ".".join((label_63, label_63, label_63, "a" * 44))]
+        invalid_plurals = ["a" * 64, ".".join((label_63, label_63, label_63, "a" * 45))]
         for plural in valid_plurals:
             with self.subTest(plural_length=len(plural)):
-                self.assertLessEqual(len(plural), 237)
+                self.assertLessEqual(len(plural), 236)
                 self.assertEqual(
                     self.validate({"valkey": {"meta": {**VALID_META, "plural": plural}}}),
                     1,
@@ -430,15 +430,15 @@ class ManifestConformanceTest(unittest.TestCase):
 
     def test_xrd_plural_and_metadata_name_have_independent_length_checks(self):
         label_63 = "a" * 63
-        plural_237 = ".".join((label_63, label_63, label_63, "a" * 45))
-        documents = [xrd(plural=plural_237), addon_class(plural=plural_237), composition()]
+        plural_236 = ".".join((label_63, label_63, label_63, "a" * 44))
+        documents = [xrd(plural=plural_236), addon_class(plural=plural_236), composition()]
         self.assertEqual(len(documents[0]["metadata"]["name"]), 253)
         self.assertEqual(validate_manifest_documents(documents), 3)
 
         plural_238 = ".".join((label_63, label_63, label_63, "a" * 46))
         invalid_plural = xrd(plural=plural_238)
         invalid_plural["metadata"]["name"] = "short"
-        with self.assertRaisesRegex(ConformanceError, "plural.*237"):
+        with self.assertRaisesRegex(ConformanceError, "plural.*236"):
             validate_manifest_documents([invalid_plural, addon_class(plural=plural_238)])
 
         invalid_name = xrd()
@@ -447,8 +447,8 @@ class ManifestConformanceTest(unittest.TestCase):
             validate_manifest_documents([invalid_name, addon_class()])
 
         mismatched_name = xrd()
-        mismatched_name["metadata"]["name"] = "wrong.addons.drycc.cc"
-        with self.assertRaisesRegex(ConformanceError, "XRD name must be valkeys.addons.drycc.cc"):
+        mismatched_name["metadata"]["name"] = "wrong.addons.drycc.dev"
+        with self.assertRaisesRegex(ConformanceError, "XRD name must be valkeys.addons.drycc.dev"):
             validate_manifest_documents([mismatched_name, addon_class()])
 
     def test_target_resource_requires_plural(self):
@@ -461,7 +461,7 @@ class ManifestConformanceTest(unittest.TestCase):
         invalid_values = {
             "missing": None,
             "wrong": "example.io/v1",
-            "wrong-type": ["addons.drycc.cc/v1"],
+            "wrong-type": ["addons.drycc.dev/v1"],
         }
         for name, value in invalid_values.items():
             with self.subTest(name=name):

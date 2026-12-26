@@ -7,11 +7,11 @@ This document is the authoritative field contract for every addon provider.
 ## Ownership and resources
 
 The `api` chart is the only owner of the cluster-scoped
-`addonclasses.addons.drycc.cc` CustomResourceDefinition. Provider charts must not
+`addonclasses.addons.drycc.dev` CustomResourceDefinition. Provider charts must not
 package or template that CRD. Each provider owns its AddonClass,
 CompositeResourceDefinition (XRD), Composition, and provider configuration.
 
-Every addon XR and its AddonClass target uses `addons.drycc.cc/v1`. XRs are
+Every addon XR and its AddonClass target uses `addons.drycc.dev/v1`. XRs are
 Namespaced and are created in the application namespace.
 
 Runtime-managed upstream `Provider` resources carry
@@ -50,10 +50,10 @@ providerConfigRef: drycc-addons
   `kind.lower()`. Kinds start with an uppercase letter and contain only ASCII
   letters and digits.
 - `plural` is an explicit DNS subdomain. Each dot-separated label is 1-63
-  characters and the complete value is at most 237 characters, leaving room for
-  the `.addons.drycc.cc` suffix within the XRD's 253-character name limit.
+  characters and the complete value is at most 236 characters, leaving room for
+  the `.addons.drycc.dev` suffix within the XRD's 253-character name limit.
   Consumers must never infer it from the kind. Render exactly
-  `addons.drycc.cc/v1`, `kind`, and `plural` under `spec.targetResource`.
+  `addons.drycc.dev/v1`, `kind`, and `plural` under `spec.targetResource`.
 - `storageModel` defaults to `bundle` when omitted.
 - `visiblePaths` selects public plan fields from `name`, `description`,
   `allowCreate`, and `allowUpdate`.
@@ -189,7 +189,7 @@ An XRD has exactly one served and referenceable `v1` version and one default
 Composition. Its `spec.defaultCompositionRef.name` identifies the Composition
 whose `spec.compositeTypeRef` targets the same kind and API version. Rendered
 AddonClass and XRD target kinds and plurals must match. The XRD
-`metadata.name` is exactly `<plural>.addons.drycc.cc` and is at most 253
+`metadata.name` is exactly `<plural>.addons.drycc.dev` and is at most 253
 characters; conformance checks this identity and length directly on every
 rendered XRD.
 
